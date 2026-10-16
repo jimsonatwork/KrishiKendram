@@ -1,35 +1,19 @@
-import {
-  IsNumber,
-  IsObject,
-  IsOptional,
-  IsString,
-} from 'class-validator';
+import { Allow, IsOptional } from 'class-validator';
 
-
+/** Transport DTO; field rules are owned by the central Registry. */
 export class CreateFarmAssetDto {
-
-
-  @IsString()
+  @Allow()
   type: string;
 
-
   @IsOptional()
-  @IsString()
   name?: string;
 
-
   @IsOptional()
-  @IsNumber()
   quantity?: number;
 
-
   @IsOptional()
-  @IsString()
   unit?: string;
 
-
   @IsOptional()
-  @IsObject()
   metadata?: Record<string, any>;
-
 }

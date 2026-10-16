@@ -1,30 +1,18 @@
-import {
-  IsEnum,
-  IsObject,
-  IsOptional,
-  IsString,
-} from 'class-validator';
+import { Allow, IsOptional } from 'class-validator';
 
 import { InputMethod } from '@prisma/client';
 
-
+/** Transport DTO; field rules are owned by the central Registry. */
 export class CreateFarmRecordDto {
-
-
-  @IsString()
+  @Allow()
   category: string;
 
-
   @IsOptional()
-  @IsString()
   title?: string;
 
-
-  @IsEnum(InputMethod)
+  @Allow()
   inputMethod: InputMethod;
 
-
-  @IsObject()
+  @Allow()
   data: Record<string, any>;
-
 }

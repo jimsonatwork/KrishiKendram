@@ -50,20 +50,27 @@ export class MarketplaceService {
     return listing;
   }
 
-  private validateFields(input: Record<string, unknown>): MarketplaceValidatedFields {
-    const data: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(input)) {
-      if (value === undefined) continue;
-      const validation = this.registry.validateResourceField('marketplaceListing', field, value);
-      if (!validation.valid) {
-        throw new BadRequestException({
-          message: 'Invalid marketplace listing ' + field + '.',
-          errors: validation.errors,
-        });
-      }
-      data[field] = validation.value;
+  private validateFields(
+    input: Record<string, unknown>,
+    partial = false,
+  ): MarketplaceValidatedFields {
+    const validation = this.registry.validateResourceObject(
+      'marketplaceListing',
+      input,
+      { partial },
+    );
+    if (!validation.valid) {
+      const [field, errors] = Object.entries(validation.errors)[0] ?? [
+        'fields',
+        ['Invalid marketplace listing fields.'],
+      ];
+      throw new BadRequestException({
+        message: 'Invalid marketplace listing ' + field + '.',
+        errors,
+        fieldErrors: validation.errors,
+      });
     }
-    return data;
+    return validation.value as MarketplaceValidatedFields;
   }
 
   async create(userId: string, role: UserRole, dto: CreateListingDto) {
@@ -121,7 +128,7 @@ export class MarketplaceService {
       unit: dto.unit,
       price: dto.price,
       currency: dto.currency,
-    });
+    }, true);
     const performUpdate = async (tx: Prisma.TransactionClient) => {
       const listing = await tx.marketplaceListing.update({ where: { id }, data: { title: validated.title!, description: validated.description, quantity: validated.quantity, unit: validated.unit, price: validated.price, currency: validated.currency } });
       await this.audit.createInTransaction(tx, { actorId: userId, action: 'UPDATE', resourceType: 'marketplaceListing', resourceId: id, description: 'Marketplace listing updated' });

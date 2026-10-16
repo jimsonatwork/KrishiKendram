@@ -23,6 +23,7 @@ describe('LivestockService', () => {
 
   const registry = {
     validateResourceField: jest.fn(),
+    validateResourceObject: jest.fn(),
   } as any;
 
   const relationships = {
@@ -59,6 +60,27 @@ describe('LivestockService', () => {
             : value,
         errors: [],
       }),
+    );
+    registry.validateResourceObject.mockImplementation(
+      (
+        resourceName: string,
+        input: Record<string, unknown>,
+        _options: { partial?: boolean } = {},
+      ) => {
+        const value: Record<string, unknown> = {};
+        const errors: Record<string, string[]> = {};
+        for (const [field, fieldValue] of Object.entries(input)) {
+          if (fieldValue === undefined) continue;
+          const result = registry.validateResourceField(
+            resourceName,
+            field,
+            fieldValue,
+          );
+          if (!result.valid) errors[field] = result.errors;
+          else value[field] = result.value;
+        }
+        return { valid: Object.keys(errors).length === 0, value, errors };
+      },
     );
 
     service = new LivestockService(

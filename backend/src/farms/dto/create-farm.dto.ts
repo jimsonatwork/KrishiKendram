@@ -1,50 +1,28 @@
-import {
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsString,
-} from 'class-validator';
+import { Allow, IsOptional } from 'class-validator';
 
-
+/** Transport DTO; field rules are owned by the central Registry. */
 export class CreateFarmDto {
-
-  @IsString()
-  @IsNotEmpty()
+  @Allow()
   name: string;
 
-
   @IsOptional()
-  @IsString()
   type?: string;
 
-
   @IsOptional()
-  @IsString()
   description?: string;
 
-
   @IsOptional()
-  @IsString()
   location?: string;
 
-
   @IsOptional()
-  @IsNumber()
   latitude?: number;
 
-
   @IsOptional()
-  @IsNumber()
   longitude?: number;
 
-
   @IsOptional()
-  @IsNumber()
   area?: number;
 
-
   @IsOptional()
-  @IsString()
   unit?: string;
-
 }

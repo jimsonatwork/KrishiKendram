@@ -48,22 +48,31 @@ export class LivestockService {
     return relationship?.userId ?? fallback;
   }
 
-  private validate(input: Partial<CreateLivestockDto | UpdateLivestockDto>) {
-    const data: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(input)) {
-      if (value === undefined || field === 'farmId') continue;
-      const result = this.registry.validateResourceField('livestock', field, value);
-      if (!result.valid) {
-        throw new BadRequestException({
-          message: `Invalid livestock ${field}.`,
-          errors: result.errors,
-        });
-      }
-      data[field] = result.value;
+  private validate(
+    input: Partial<CreateLivestockDto | UpdateLivestockDto>,
+    partial = false,
+  ) {
+    const fields = Object.fromEntries(
+      Object.entries(input).filter(([field]) => field !== 'farmId'),
+    );
+    if (partial && !Object.values(fields).some((value) => value !== undefined)) {
+      throw new BadRequestException('At least one livestock field must be provided.');
     }
-    if (data.count === undefined) data.count = 1;
-    if (data.status === undefined) data.status = 'ACTIVE';
-    return data;
+    const candidate = partial
+      ? fields
+      : {
+          ...fields,
+          count: fields.count ?? 1,
+          status: fields.status ?? 'ACTIVE',
+        };
+    const result = this.registry.validateResourceObject('livestock', candidate, { partial });
+    if (!result.valid) {
+      throw new BadRequestException({
+        message: 'Invalid livestock fields.',
+        errors: result.errors,
+      });
+    }
+    return result.value;
   }
 
   private async assert(
@@ -162,7 +171,7 @@ export class LivestockService {
     const item = await this.context(id);
     await this.assert(userId, role, AuthorizationAction.UPDATE, item);
 
-    const data = this.validate(dto);
+    const data = this.validate(dto, true);
     delete data.farmId;
     delete data.acquiredAt;
     const performUpdate = async (tx: Prisma.TransactionClient) => {

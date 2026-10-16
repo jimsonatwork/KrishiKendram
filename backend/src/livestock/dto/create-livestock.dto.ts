@@ -1,42 +1,35 @@
-import { IsDateString, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { Allow, IsOptional, IsString } from 'class-validator';
 
+/** Transport shape; livestock field rules are owned by the central Registry. */
 export class CreateLivestockDto {
+  // Needed before loading the farm context used for authorization.
   @IsString()
   farmId!: string;
 
-  @IsString()
+  @Allow()
   species!: string;
 
   @IsOptional()
-  @IsString()
   name?: string;
 
   @IsOptional()
-  @IsString()
   tag?: string;
 
   @IsOptional()
-  @IsString()
   breed?: string;
 
   @IsOptional()
-  @IsString()
   sex?: string;
 
   @IsOptional()
-  @IsInt()
-  @Min(1)
   count?: number;
 
   @IsOptional()
-  @IsString()
   status?: string;
 
   @IsOptional()
-  @IsDateString()
   acquiredAt?: string;
 
   @IsOptional()
-  @IsString()
   notes?: string;
 }

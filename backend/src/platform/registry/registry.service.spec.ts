@@ -451,6 +451,41 @@ describe('RegistryService field validation integration', () => {
     expect(result.errors).toEqual([]);
   });
 
+  it('validates and normalizes a complete resource payload through registered fields', () => {
+    const result = registry.validateResourceObject('farm', {
+      name: 'Green Valley',
+    });
+
+    expect(result).toEqual({
+      valid: true,
+      value: { name: 'Green Valley' },
+      errors: {},
+    });
+  });
+
+  it('rejects unknown properties and missing required fields in complete payloads', () => {
+    const unknown = registry.validateResourceObject('farm', {
+      name: 'Green Valley',
+      unregisteredProperty: 'must not pass',
+    });
+    const missing = registry.validateResourceObject('farm', {});
+
+    expect(unknown.valid).toBe(false);
+    expect(unknown.errors.unregisteredProperty).toBeDefined();
+    expect(missing.valid).toBe(false);
+    expect(missing.errors.name).toBeDefined();
+  });
+
+  it('allows partial resource updates without requiring omitted fields', () => {
+    const result = registry.validateResourceObject(
+      'farm',
+      {},
+      { partial: true },
+    );
+
+    expect(result).toEqual({ valid: true, value: {}, errors: {} });
+  });
+
   it('rejects invalid values using the effective resource field definition', () => {
     const result = registry.validateResourceField(
       'farmAsset',

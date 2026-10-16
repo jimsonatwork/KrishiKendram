@@ -280,6 +280,73 @@ export class RegistryService implements OnModuleInit {
     );
   }
 
+  /**
+   * Validates and normalizes a whole resource payload through the same field
+   * registry. Full creates enforce every required registered field; partial
+   * updates validate only supplied fields. Unknown properties fail closed.
+   */
+  validateResourceObject(
+    resourceName: string,
+    input: Record<string, unknown>,
+    options: { partial?: boolean } = {},
+  ): {
+    valid: boolean;
+    value: Record<string, unknown>;
+    errors: Record<string, string[]>;
+  } {
+    const resource = this.get(resourceName);
+    if (!resource) {
+      return {
+        valid: false,
+        value: {},
+        errors: { resource: ["Resource '" + resourceName + "' is not registered."] },
+      };
+    }
+
+    const references = resource.fields ?? {};
+    const errors: Record<string, string[]> = {};
+    const value: Record<string, unknown> = {};
+
+    for (const fieldName of Object.keys(input)) {
+      if (!references[fieldName]) {
+        errors[fieldName] = [
+          "Field '" + fieldName + "' is not registered for resource '" + resourceName + "'.",
+        ];
+      }
+    }
+
+    for (const fieldName of Object.keys(references)) {
+      const definition = this.resolveResourceField(resourceName, fieldName);
+      if (!definition) {
+        errors[fieldName] = [
+          "Field '" + fieldName + "' references an unregistered Registry definition.",
+        ];
+        continue;
+      }
+
+      const fieldValue = input[fieldName];
+      if (options.partial && fieldValue === undefined) continue;
+      if (fieldValue === undefined && !definition.validation?.required) continue;
+
+      const result = this.validateResourceField(
+        resourceName,
+        fieldName,
+        fieldValue,
+      );
+      if (!result.valid) {
+        errors[fieldName] = result.errors;
+      } else if (fieldValue !== undefined) {
+        value[fieldName] = result.value;
+      }
+    }
+
+    return {
+      valid: Object.keys(errors).length === 0,
+      value,
+      errors,
+    };
+  }
+
   private applyPolicyToField(
     fieldName: string,
     definition: FieldDefinition,

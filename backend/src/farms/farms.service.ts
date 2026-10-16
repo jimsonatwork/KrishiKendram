@@ -129,69 +129,49 @@ export class FarmsService {
 
   private validateFarmFields(
     data: Partial<CreateFarmDto>,
+    partial = false,
   ): Partial<CreateFarmDto> {
-    return this.validateResourceFields(
-      'farm',
-      data,
-    );
+    return this.validateResourceFields('farm', data, partial);
   }
 
   private validateFarmRecordFields(
     data: Partial<CreateFarmRecordDto>,
+    partial = false,
   ): Partial<CreateFarmRecordDto> {
-    return this.validateResourceFields(
-      'farmRecord',
-      data,
-    );
+    return this.validateResourceFields('farmRecord', data, partial);
   }
 
   private validateFarmAssetFields(
     data: Partial<CreateFarmAssetDto>,
+    partial = false,
   ): Partial<CreateFarmAssetDto> {
-    return this.validateResourceFields(
-      'farmAsset',
-      data,
-    );
+    return this.validateResourceFields('farmAsset', data, partial);
   }
 
   private validateResourceFields<T extends object>(
     resourceName: string,
     data: Partial<T>,
+    partial = false,
   ): Partial<T> {
-    const validated: Partial<T> = {};
+    const result = this.registry.validateResourceObject(
+      resourceName,
+      data as Record<string, unknown>,
+      { partial },
+    );
 
-    for (const fieldName of Object.keys(data) as Array<keyof T>) {
-      const value = data[fieldName];
-
-      /*
-       * Optional fields retain the existing service behavior:
-       * undefined means the field was omitted and should not be sent through
-       * Registry validation. Required fields are guaranteed by the DTO layer.
-       */
-      if (value === undefined) {
-        continue;
-      }
-
-      const result = this.registry.validateResourceField(
-        resourceName,
-        String(fieldName),
-        value,
-      );
-
-      if (!result.valid) {
-        throw new BadRequestException({
-          message: `Invalid ${this.formatResourceFieldLabel(
-            resourceName,
-            String(fieldName),
-          )}.`,
-          errors: result.errors,
-        });
-      }
-
-      validated[fieldName] = result.value as never;
+    if (!result.valid) {
+      const [fieldName, errors] = Object.entries(result.errors)[0] ?? [
+        'fields',
+        ['Invalid resource fields.'],
+      ];
+      throw new BadRequestException({
+        message: 'Invalid ' + this.formatResourceFieldLabel(resourceName, fieldName) + '.',
+        errors,
+        fieldErrors: result.errors,
+      });
     }
 
-    return validated;
+    return result.value as Partial<T>;
   }
 
   private formatResourceFieldLabel(
@@ -358,7 +338,7 @@ export class FarmsService {
       ),
     });
 
-    const updateData = this.validateFarmFields(dto);
+    const updateData = this.validateFarmFields(dto, true);
 
     const performUpdate = async (tx: Prisma.TransactionClient) => {
       const farm = await tx.farm.update({
@@ -689,7 +669,7 @@ export class FarmsService {
       ),
     });
 
-    const validatedData = this.validateFarmAssetFields(dto);
+    const validatedData = this.validateFarmAssetFields(dto, true);
 
     return this.prisma.$transaction(async (tx) => {
       const asset = await tx.farmAsset.update({

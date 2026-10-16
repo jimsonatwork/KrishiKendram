@@ -1,5 +1,8 @@
-import { PartialType } from '@nestjs/mapped-types';
+import { OmitType, PartialType } from '@nestjs/mapped-types';
 
 import { CreateLivestockDto } from './create-livestock.dto';
 
-export class UpdateLivestockDto extends PartialType(CreateLivestockDto) {}
+/** Ownership stays fixed to its farm during ordinary livestock updates. */
+export class UpdateLivestockDto extends PartialType(
+  OmitType(CreateLivestockDto, ['farmId'] as const),
+) {}

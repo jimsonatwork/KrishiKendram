@@ -13,7 +13,10 @@ describe('MarketplaceService', () => {
   };
   const authorization: any = { assertCan: jest.fn() };
   const audit: any = { createInTransaction: jest.fn() };
-  const registry: any = { validateResourceField: jest.fn() };
+  const registry: any = {
+    validateResourceField: jest.fn(),
+    validateResourceObject: jest.fn(),
+  };
   let service: MarketplaceService;
 
   beforeEach(() => {
@@ -23,6 +26,27 @@ describe('MarketplaceService', () => {
       marketplaceListing: { create: jest.fn().mockResolvedValue({ id: 'listing-1', status: 'DRAFT' }), update: jest.fn().mockResolvedValue({ id: 'listing-1' }) },
     }));
     registry.validateResourceField.mockImplementation((_r: string, _f: string, value: any) => ({ valid: true, value }));
+    registry.validateResourceObject.mockImplementation(
+      (
+        resourceName: string,
+        input: Record<string, unknown>,
+        _options: { partial?: boolean } = {},
+      ) => {
+        const value: Record<string, unknown> = {};
+        const errors: Record<string, string[]> = {};
+        for (const [field, fieldValue] of Object.entries(input)) {
+          if (fieldValue === undefined) continue;
+          const result = registry.validateResourceField(
+            resourceName,
+            field,
+            fieldValue,
+          );
+          if (!result.valid) errors[field] = result.errors ?? ['Invalid field.'];
+          else value[field] = result.value;
+        }
+        return { valid: Object.keys(errors).length === 0, value, errors };
+      },
+    );
   });
   it('creates a listing only after resource ownership authorization', async () => {
     prisma.resourceRelationship.findFirst.mockResolvedValue({ userId: 'owner-1' });
