@@ -907,7 +907,7 @@ function PortalLayout({
       isAdmin
         ? [
             {
-              label: 'God Mode',
+              label: 'System Control',
               href: '/app/god-mode',
               icon: <Sparkles />,
             },

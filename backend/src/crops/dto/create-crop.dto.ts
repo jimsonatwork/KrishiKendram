@@ -1,50 +1,39 @@
-import {
-  IsDateString,
-  IsEnum,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Min,
-} from 'class-validator';
-
 import { CropSeason, CropStatus } from '@prisma/client';
+import { Allow, IsOptional, IsString } from 'class-validator';
 
+/**
+ * Transport shape only. Crop business validation lives in the central Registry
+ * and is executed by CropsService after authorization. Keep farmId's string
+ * guard because it is needed to load the minimum farm context for authorization.
+ */
 export class CreateCropDto {
   @IsString()
   farmId: string;
 
-  @IsString()
+  @Allow()
   name: string;
 
   @IsOptional()
-  @IsString()
   variety?: string;
 
-  @IsEnum(CropSeason)
+  @Allow()
   season: CropSeason;
 
   @IsOptional()
-  @IsEnum(CropStatus)
   status?: CropStatus;
 
   @IsOptional()
-  @IsDateString()
   sowingDate?: string;
 
   @IsOptional()
-  @IsDateString()
   harvestDate?: string;
 
   @IsOptional()
-  @IsNumber()
-  @Min(0)
   area?: number;
 
   @IsOptional()
-  @IsString()
   unit?: string;
 
   @IsOptional()
-  @IsString()
   notes?: string;
 }

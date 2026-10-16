@@ -365,6 +365,22 @@ describe('ResourceTransferRequestService', () => {
     expect(tx.farmAsset.create).not.toHaveBeenCalled();
     expect(relationships.transferOwnerRelationship).not.toHaveBeenCalled();
   });
+  it('restricts high-risk transfer approval to Admin and Super Admin', async () => {
+    await expect(
+      service.approve('request-1', 'district-admin-1', UserRole.DISTRICT_ADMIN, 'Reviewed'),
+    ).rejects.toThrow('high-risk operation');
+
+    expect(prisma.resourceTransferRequest.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('requires an auditable reason for high-risk transfer approval', async () => {
+    await expect(
+      service.approve('request-1', 'admin-1', UserRole.ADMIN),
+    ).rejects.toThrow('approval reason');
+
+    expect(prisma.resourceTransferRequest.findUnique).not.toHaveBeenCalled();
+  });
+
   it('keeps administrator approval as a separate APPROVED state until destination acceptance', async () => {
     prisma.resourceTransferRequest.findUnique.mockResolvedValue({
       id: 'request-1', resourceType: 'farm', resourceId: 'farm-1',

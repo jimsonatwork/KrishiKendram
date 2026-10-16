@@ -19,6 +19,7 @@ import { MODULE_DEFINITIONS } from './definitions/modules';
 import { RESOURCE_DEFINITIONS } from './definitions/resources';
 
 import { FARM_RECORD_FIELD_DEFINITIONS } from './definitions/fields/farm-record-field-definitions';
+import { CROP_FIELD_DEFINITIONS } from './definitions/fields/crop-field-definitions';
 
 @Global()
 @Module({
@@ -112,6 +113,10 @@ export class RegistryModule {
     }
 
     for (const definition of FARM_RECORD_FIELD_DEFINITIONS) {
+      this.registry.registerField(definition);
+    }
+
+    for (const definition of CROP_FIELD_DEFINITIONS) {
       this.registry.registerField(definition);
     }
   }

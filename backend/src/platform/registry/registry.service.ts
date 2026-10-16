@@ -294,16 +294,29 @@ export class RegistryService implements OnModuleInit {
     const resource = resourceName ? this.get(resourceName) : undefined;
     const moduleKey = resource?.module;
 
-    const pick = (source: unknown): FieldDefinition['validation'] => {
+    const pick = (
+      source: unknown,
+      canonicalFieldWins = false,
+    ): FieldDefinition['validation'] => {
       if (!source || typeof source !== 'object' || Array.isArray(source)) return {};
       const fields = (source as { fields?: Record<string, unknown> }).fields;
-      const override = fields?.[fieldName];
-      return override && typeof override === 'object' && !Array.isArray(override)
-        ? override as FieldDefinition['validation']
-        : {};
+      const read = (key: string | undefined): FieldDefinition['validation'] => {
+        if (!key) return {};
+        const value = fields?.[key];
+        return value && typeof value === 'object' && !Array.isArray(value)
+          ? value as FieldDefinition['validation']
+          : {};
+      };
+      const canonical = read(definition.name);
+      const resourceAlias = fieldName === definition.name ? {} : read(fieldName);
+      return canonicalFieldWins
+        ? { ...resourceAlias, ...canonical }
+        : { ...canonical, ...resourceAlias };
     };
 
-    const defaultOverride = defaults?.fields?.[fieldName];
+    // Global policy uses canonical Registry field IDs first (for example cropName);
+    // module/resource aliases such as name may then narrow that policy.
+    const defaultOverride = pick(defaults, true);
     const moduleOverride = moduleKey ? pick(modules?.[moduleKey]) : {};
     const resourceOverride = resourceName ? pick(resources?.[resourceName]) : {};
     const merged = {

@@ -1,4 +1,6 @@
 import { FieldValidationService } from './field-validation.service';
+import { CROP_FIELD_DEFINITIONS } from './definitions/fields/crop-field-definitions';
+import { cropResource } from './definitions/resources/crop.resource';
 
 describe('FieldValidationService', () => {
   let validator: FieldValidationService;
@@ -259,5 +261,49 @@ describe('FieldValidationService normalization', () => {
     expect(
       validator.normalize(definition, null),
     ).toBeNull();
+  });
+});
+
+describe('Central crop field registry definitions', () => {
+  const validator = new FieldValidationService();
+  const fields = new Map(CROP_FIELD_DEFINITIONS.map((field) => [field.name, field]));
+
+  it('defines every field referenced by the Crop resource centrally', () => {
+    const registeredNames = new Set(fields.keys());
+    const resourceReferences = Object.values(cropResource.fields ?? {}).map(
+      (reference) => reference.definition,
+    );
+
+    expect(resourceReferences.length).toBeGreaterThan(0);
+    for (const reference of resourceReferences) {
+      expect(registeredNames.has(reference)).toBe(true);
+    }
+  });
+
+  it('trims crop names and rejects blank names', () => {
+    const definition = fields.get('cropName')!;
+    expect(validator.validate(definition, '  Paddy  ')).toMatchObject({
+      valid: true,
+      value: 'Paddy',
+    });
+    expect(validator.validate(definition, '   ').valid).toBe(false);
+  });
+
+  it('rejects negative crop area', () => {
+    expect(validator.validate(fields.get('cropArea')!, -0.1).valid).toBe(false);
+    expect(validator.validate(fields.get('cropArea')!, 1.5).valid).toBe(true);
+  });
+
+  it('restricts crop season and status to their registered enum values', () => {
+    const season = fields.get('cropSeason')!;
+    const status = fields.get('cropStatus')!;
+    expect(validator.validate(season, season.validation!.enumValues![0]).valid).toBe(true);
+    expect(validator.validate(season, '__not_a_season__').valid).toBe(false);
+    expect(validator.validate(status, '__not_a_status__').valid).toBe(false);
+  });
+
+  it('rejects invalid crop dates', () => {
+    expect(validator.validate(fields.get('cropSowingDate')!, 'not-a-date').valid).toBe(false);
+    expect(validator.validate(fields.get('cropHarvestDate')!, new Date('2026-10-16')).valid).toBe(true);
   });
 });

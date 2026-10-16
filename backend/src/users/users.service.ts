@@ -346,7 +346,7 @@ export class UsersService {
             'User not found',
           )
         }
-        const actor = actorId ? await tx.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (currentUser.email?.toLowerCase() === 'jimson@jimson.jimson' && !actorIsGodMode) throw new BadRequestException('Only the canonical God Mode Super Admin can modify this account');
+        const actor = actorId ? await tx.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (currentUser.email?.toLowerCase() === 'jimson@jimson.jimson' && !actorIsGodMode) throw new BadRequestException('Only the protected system authority can modify this account');
 
         if (
           currentUser.status === UserStatus.DELETED &&
@@ -1133,7 +1133,7 @@ updateData.refreshTokenHash = null
       )
     }
 
-    const actor = actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (users.some((user) => user.email?.toLowerCase() === 'jimson@jimson.jimson') && !actorIsGodMode) throw new BadRequestException('Only the canonical God Mode Super Admin can delete this account');
+    const actor = actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (users.some((user) => user.email?.toLowerCase() === 'jimson@jimson.jimson') && !actorIsGodMode) throw new BadRequestException('Only the protected system authority can delete this account');
     const activeSuperAdmins =
       users.filter(
         (user) =>

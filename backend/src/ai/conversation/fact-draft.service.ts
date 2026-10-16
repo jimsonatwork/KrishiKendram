@@ -75,7 +75,7 @@ export class FactDraftService {
       input.targetEntityType === 'User' &&
       input.targetEntityId === actor.userId;
     if (isOwnUserProfileUpdate && actor.role === UserRole.SUPER_ADMIN) {
-      throw new ForbiddenException('Super Admin AI profile changes require explicit God Mode authorization; this user-profile handler does not grant that authority.');
+      throw new ForbiddenException('Super Admin AI profile changes require explicit protected system-authority authorization; this user-profile handler does not grant that authority.');
     }
     let existingTargetContext: AiTargetContext | undefined;
     if (input.targetEntityId && !isOwnUserProfileUpdate) {

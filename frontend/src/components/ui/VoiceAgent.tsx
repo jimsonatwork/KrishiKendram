@@ -11,7 +11,8 @@ type Recognition = {
   start: () => void; stop: () => void
 }
 type SpeechWindow = Window & { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
-type VoiceTurn = { id: number; speaker: 'You' | 'Krishi'; text: string; at: string }
+type VoiceTurn = { id: number; speaker: 'You' | 'Krishi'; text: string; at: string; latencyMs?: number }
+const formatTurnTimestamp = (date: Date) => date.toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 type VoiceFarm = { id: string; name: string; location?: string }
 type VoiceCropIntakeDraft = {
   content: string
@@ -140,6 +141,12 @@ export function VoiceAgent({ role }: { role: string }) {
   const turnEpoch = useRef(0)
   const [unsupported,setUnsupported] = useState(false)
   const rec = useRef<Recognition|null>(null)
+  // Keep a hands-free conversation session alive across assistant replies.
+  // Recognition itself is restarted between turns to prevent TTS feedback.
+  const handsFreeSession = useRef(false)
+  const startRecognitionRef = useRef<() => void>(() => {})
+  const turnStartedAt = useRef<number | null>(null)
+  const speechEpoch = useRef(0)
   const activeRequest = useRef<AbortController | null>(null)
   const commandInFlight = useRef(false)
   const speechSuppressed = useRef(false)
@@ -224,7 +231,7 @@ export function VoiceAgent({ role }: { role: string }) {
         id: ++turnId.current,
         speaker: item.role === 'USER' ? 'You' as const : 'Krishi' as const,
         text: item.content,
-        at: new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        at: formatTurnTimestamp(new Date(item.createdAt)),
       }))
       setTurns(restored)
       if (candidates.length) {
@@ -382,15 +389,39 @@ export function VoiceAgent({ role }: { role: string }) {
     }
   }
 
-  const say = (text:string, speechLanguage: string = lang) => {
+  const say = (text: string, speechLanguage: string = lang) => {
     commandInFlight.current = false
     activeRequest.current = null
+    const latencyMs = turnStartedAt.current === null
+      ? undefined
+      : Math.max(0, Math.round(performance.now() - turnStartedAt.current))
+    turnStartedAt.current = null
+    const currentSpeechEpoch = ++speechEpoch.current
     setMessage(text)
-    setTurns(previous => [...previous, { id: ++turnId.current, speaker: 'Krishi' as const, text, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }].slice(-60))
+    setTurns(previous => [...previous, {
+      id: ++turnId.current,
+      speaker: 'Krishi' as const,
+      text,
+      at: formatTurnTimestamp(new Date()),
+      ...(latencyMs === undefined ? {} : { latencyMs }),
+    }].slice(-60))
+    const resumeHandsFree = () => {
+      if (currentSpeechEpoch !== speechEpoch.current) return
+      if (handsFreeSession.current && !commandInFlight.current && !speechSuppressed.current) {
+        startRecognitionRef.current()
+      }
+    }
     if (spoken && !speechSuppressed.current && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
-      const u = new SpeechSynthesisUtterance(text); u.lang = speechLanguage; u.rate = 1.08; u.pitch = 1.04
+      const u = new SpeechSynthesisUtterance(text)
+      u.lang = speechLanguage
+      u.rate = 1.08
+      u.pitch = 1.04
+      u.onend = resumeHandsFree
+      u.onerror = resumeHandsFree
       window.speechSynthesis.speak(u)
+    } else {
+      resumeHandsFree()
     }
   }
 
@@ -544,9 +575,10 @@ export function VoiceAgent({ role }: { role: string }) {
     speechSuppressed.current = false
     commandInFlight.current = true
     const epoch = ++turnEpoch.current
+    turnStartedAt.current = performance.now()
     const controller = new AbortController()
     activeRequest.current = controller
-    setTurns(previous => [...previous, { id: ++turnId.current, speaker: 'You' as const, text: original, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }].slice(-60))
+    setTurns(previous => [...previous, { id: ++turnId.current, speaker: 'You' as const, text: original, at: formatTurnTimestamp(new Date()) }].slice(-60))
     const turnLanguage = source === 'VOICE' ? lang : inferTextLanguage(original, lang)
     const persistence = persistUserMessage(original, source, turnLanguage)
     // Weather intent is recognized explicitly, but fails closed until a
@@ -564,9 +596,9 @@ export function VoiceAgent({ role }: { role: string }) {
 
     if (['help','what can you do','సహాయం','मदद'].some(w => q.includes(w))) {
       say(role === 'SUPER_ADMIN' && !admin
-        ? 'I can answer general questions. Privileged administrative AI navigation requires authorization from the canonical God Mode identity; no administrative action has been enabled for this account.'
+        ? 'I can answer general questions. Privileged administrative AI navigation requires authorization from the protected system authority; no administrative action has been enabled for this account.'
         : admin
-          ? 'I can open God-authorized workspace pages such as God Mode, validation, users, permissions, database, connections and system. Changes to settings and records still require server authorization and confirmation.'
+          ? 'I can open authorized system-control pages such as validation, users, permissions, database, connections and system. Changes to settings and records still require server authorization and confirmation.'
           : 'I can open your dashboard, farms, crops, livestock, marketplace, activities, history and AI intake. Record changes require approved, permission-checked workflows.')
       return
     }
@@ -579,7 +611,7 @@ export function VoiceAgent({ role }: { role: string }) {
       ? restrictedIntents.find(intent => intent.phrases.some(phrase => q.includes(phrase.toLocaleLowerCase())))
       : undefined
     if (restrictedMatch) {
-      say('That administrative intent requires authorization from the canonical God Mode identity. No privileged action was performed.')
+      say('That administrative intent requires authorization from the protected system authority. No privileged action was performed.')
       return
     }
     const match = intentManifestReady && isNavigationRequest
@@ -671,6 +703,8 @@ export function VoiceAgent({ role }: { role: string }) {
     }
   }
   const stopConversation = () => {
+    handsFreeSession.current = false
+    speechEpoch.current += 1
     if (intakeCommitInFlight.current) {
       // A confirmed write cannot be safely canceled once the request is sent.
       speechSuppressed.current = true
@@ -694,24 +728,27 @@ export function VoiceAgent({ role }: { role: string }) {
     setMessage('Stopped. I will not continue listening or speaking. You can start again when ready.')
   }
 
-  const listen = () => {
-    if (intakeCommitInFlight.current) {
-      setMessage('A confirmed planting save is processing. Wait for its result before starting another voice command.')
+  const startRecognition = () => {
+    if (!handsFreeSession.current || rec.current || commandInFlight.current || intakeCommitInFlight.current) return
+    const w = window as SpeechWindow
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
+    if (!Ctor) {
+      handsFreeSession.current = false
+      setUnsupported(true)
+      say('Speech recognition is unavailable in this browser. You can type a command instead.')
       return
     }
-    if (listening) { stopConversation(); return }
-    // Pressing Speak during a reply is an interrupt-and-correct action.
-    // Cancel speech and the in-flight request, then immediately reopen listening.
-    if (commandInFlight.current || Boolean(window.speechSynthesis?.speaking)) stopConversation()
-    const w = window as SpeechWindow, Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
-    if (!Ctor) { setUnsupported(true); say('Speech recognition is unavailable in this browser. You can type a command instead.'); return }
     try {
-      const r = new Ctor(); r.lang = lang; r.continuous = false; r.interimResults = true
+      const r = new Ctor()
+      r.lang = lang
+      r.continuous = false
+      r.interimResults = true
       let submitted = false
       r.onresult = e => {
-        let finalText = '', partial = ''
+        let finalText = ''
+        let partial = ''
         const firstNewResult = Math.max(0, e.resultIndex ?? (e.results.length - 1))
-        for (let i=firstNewResult;i<e.results.length;i++) {
+        for (let i = firstNewResult; i < e.results.length; i++) {
           const text = e.results[i][0].transcript
           if (e.results[i].isFinal) finalText += text
           else partial += text
@@ -729,11 +766,58 @@ export function VoiceAgent({ role }: { role: string }) {
           void command(finalText.trim(), 'VOICE')
         }
       }
-      r.onerror = e => { setListening(false); if (e.error !== 'aborted') say(e.error === 'not-allowed' ? 'Microphone access was denied. Allow it in browser settings to use voice.' : 'Voice input stopped. Please try again.') }
-      r.onend = () => setListening(false)
-      rec.current = r; setTranscript(''); setListening(true); setMessage('Listening… speak naturally.'); r.start()
-    } catch { setListening(false); say('Could not start the microphone. Check browser permissions and try again.') }
+      r.onerror = e => {
+        setListening(false)
+        if (rec.current === r) rec.current = null
+        if (e.error === 'not-allowed') handsFreeSession.current = false
+        if (e.error !== 'aborted') {
+          say(e.error === 'not-allowed'
+            ? 'Microphone access was denied. Allow it in browser settings to use voice.'
+            : 'Voice input stopped. Please try again.')
+        }
+      }
+      r.onend = () => {
+        if (rec.current === r) rec.current = null
+        setListening(false)
+        if (handsFreeSession.current && !commandInFlight.current &&
+          !window.speechSynthesis?.speaking && !speechSuppressed.current) {
+          startRecognitionRef.current()
+        }
+      }
+      rec.current = r
+      setTranscript('')
+      setListening(true)
+      setMessage('Listening… speak naturally.')
+      r.start()
+    } catch {
+      rec.current = null
+      setListening(false)
+      handsFreeSession.current = false
+      say('Could not start the microphone. Check browser permissions and try again.')
+    }
   }
+
+  const listen = () => {
+    if (intakeCommitInFlight.current) {
+      setMessage('A confirmed planting save is processing. Wait for its result before starting another voice command.')
+      return
+    }
+    if (listening && !commandInFlight.current) {
+      stopConversation()
+      return
+    }
+    // Pressing Speak during a reply is an interrupt-and-correct action.
+    // Cancel speech and the in-flight request, then reopen the microphone.
+    if (commandInFlight.current || Boolean(window.speechSynthesis?.speaking)) stopConversation()
+    else if (rec.current) {
+      stopConversation()
+      return
+    }
+    handsFreeSession.current = true
+    speechSuppressed.current = false
+    startRecognition()
+  }
+  startRecognitionRef.current = startRecognition
   return <div className="fixed bottom-4 right-3 z-[80] flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:bottom-5 sm:right-5">
     {open && <section aria-label="KrishiKendram voice assistant" className="flex max-h-[calc(100dvh-6rem)] w-[min(20rem,calc(100vw-1.25rem))] flex-col overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-2xl">
       <header className="flex shrink-0 items-center justify-between border-b px-3 py-2"><div className="flex items-center gap-2"><span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary"><Sparkles size={18}/></span><div><p className="text-sm font-semibold">Krishi Voice Agent</p><p className="text-xs text-muted-foreground">{admin?'Administrator workspace':'Farm assistant'}</p></div></div><button type="button" aria-label="Close voice assistant" onClick={()=>{stopConversation();setOpen(false)}} className="rounded-lg p-2 hover:bg-muted"><X size={16}/></button></header>
@@ -744,7 +828,7 @@ export function VoiceAgent({ role }: { role: string }) {
           : providerStatus?.runtime?.reachable ? 'Runtime online; configured model missing' : 'Local runtime unavailable'}
         {providerStatus?.modelId ? ' (' + providerStatus.modelId + ')' : ''}
       </div>
-      <div className="min-h-0 space-y-2 overflow-y-auto p-3 text-xs"><div aria-label="Live conversation subtitles" aria-live="polite" className="max-h-36 space-y-2 overflow-y-auto rounded-lg border bg-background p-2">{turns.length===0?<p className="text-xs text-muted-foreground">Conversation subtitles will appear here. Both your words and the agent’s replies remain visible while this panel is open.</p>:turns.map(turn=><div key={turn.id} className={turn.speaker==='You'?'text-right':''}><p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{turn.speaker} · {turn.at}</p><p className="break-words text-xs leading-relaxed">{turn.text}</p></div>)}</div>
+      <div className="min-h-0 space-y-2 overflow-y-auto p-3 text-xs"><div aria-label="Live conversation subtitles" aria-live="polite" className="max-h-36 space-y-2 overflow-y-auto rounded-lg border bg-background p-2">{turns.length===0?<p className="text-xs text-muted-foreground">Conversation subtitles will appear here. Both your words and the agent’s replies remain visible while this panel is open.</p>:turns.map(turn=><div key={turn.id} className={turn.speaker==='You'?'text-right':''}><p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{turn.speaker} · {turn.at}{turn.latencyMs === undefined ? '' : ' · response ' + (turn.latencyMs / 1000).toFixed(2) + 's'}</p><p className="break-words text-xs leading-relaxed">{turn.text}</p></div>)}</div>
         {draftReviewOpen && <section aria-label="Fact draft review" className="space-y-2 rounded-lg border bg-background p-2">
           <div className="flex items-center justify-between gap-2"><p className="text-xs font-semibold">Draft review</p><button type="button" className="text-xs text-muted-foreground underline" onClick={() => setDraftReviewOpen(false)}>Hide</button></div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">Confirmation approves only the exact validated proposal shown below. Applying an existing-record change is a separate step that rechecks authorization, field policy and stale-value conflicts through the normal module service.</p>
@@ -777,8 +861,18 @@ export function VoiceAgent({ role }: { role: string }) {
         <button type="button" disabled={draftBusy} onClick={() => void loadFactDrafts()} className="h-8 w-full rounded-lg border text-xs disabled:opacity-40">{draftBusy ? 'Loading drafts…' : 'Review saved fact drafts'}</button>
         <form onSubmit={e=>{e.preventDefault();command(transcript, 'TEXT')}} className="flex gap-2"><input aria-label="Type a voice command" value={transcript} onChange={e=>setTranscript(e.target.value)} placeholder="Or type: show my farms" className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2 text-xs"/><button type="submit" className="rounded-lg border px-2 text-xs">Go</button></form>
         {unsupported&&<p className="text-xs text-muted-foreground">Speech recognition is not available in this browser; typed commands still work.</p>}
-        <p className="text-[9px] leading-snug text-muted-foreground">Mic is off until Speak. Browser speech recognition may use its provider. Local AI is evaluation-only; cloud fallback is off. Answers are advisory. Farm and crop changes need review, confirmation and module authorization.</p>
+        <p className="text-[9px] leading-snug text-muted-foreground">Opening the voice agent starts hands-free listening across replies until you press Stop. Browser speech recognition may use its provider. Local AI is evaluation-only; cloud fallback is off. Answers are advisory. Farm and crop changes need review, confirmation and module authorization.</p>
       </div></section>}
-    <button type="button" onClick={()=>setOpen(v=>!v)} aria-label={open?'Minimize voice assistant':'Open voice assistant'} title="Voice assistant" className="flex h-10 items-center gap-2 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-lg"><Mic size={19}/><span>Voice Agent</span><ChevronUp size={16} className={open?'rotate-180 transition-transform':'transition-transform'}/></button>
+    <button type="button" onClick={() => {
+      if (open) {
+        stopConversation()
+        setOpen(false)
+        return
+      }
+      setOpen(true)
+      handsFreeSession.current = true
+      speechSuppressed.current = false
+      startRecognitionRef.current()
+    }} aria-label={open ? 'Minimize voice assistant' : 'Open voice assistant and start listening'} title="Voice assistant" className="flex h-10 items-center gap-2 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground shadow-lg"><Mic size={19}/><span>Voice Agent</span><ChevronUp size={16} className={open?'rotate-180 transition-transform':'transition-transform'}/></button>
   </div>
 }

@@ -191,7 +191,7 @@ export class GodConfigurationService {
     const data = { value: value as Prisma.InputJsonValue, category: 'validation', label: 'Site-wide and module-specific validation policy', editable: true, updatedById: actorId };
     if (existing) await this.prisma.systemSetting.update({ where: { key: 'validation.policy' }, data });
     else await this.prisma.systemSetting.create({ data: { id: 'validation-policy', key: 'validation.policy', ...data } });
-    await this.audit.create({ actorId, action: 'VALIDATION_POLICY_UPDATED', resourceType: 'SYSTEM_SETTING', resourceId: existing?.id ?? 'validation-policy', description: 'God Mode validation policy updated.', metadata: { policy: value as Prisma.InputJsonValue } });
+    await this.audit.create({ actorId, action: 'VALIDATION_POLICY_UPDATED', resourceType: 'SYSTEM_SETTING', resourceId: existing?.id ?? 'validation-policy', description: 'Protected system validation policy updated.', metadata: { policy: value as Prisma.InputJsonValue } });
     await this.registry.refreshValidationPolicy();
     return this.getValidationPolicy();
   }

@@ -68,7 +68,7 @@ export class GodDatabaseCredentialService {
         actorId,
         action: 'GOD_DATABASE_PASSWORD_ROTATED',
         resourceType: 'DATABASE_CREDENTIAL',
-        description: 'God Mode rotated the primary database password.',
+        description: 'Protected system authority rotated the primary database password.',
         metadata: {
           username: url.username,
           host: url.hostname,

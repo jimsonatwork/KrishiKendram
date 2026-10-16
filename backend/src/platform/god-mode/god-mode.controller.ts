@@ -98,7 +98,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     if (!body?.reason || body.reason.trim().length < 8 || body.reason.length > 500) {
       throw new ForbiddenException('A meaningful rollback reason (8–500 characters) is required.');
     }
@@ -114,7 +114,7 @@ export class GodModeController {
       description: 'AI registry snapshot restored. Revision: ' + result.sha256 + '; recovery snapshot: ' + result.snapshotId,
     }).catch(async (error) => {
       try { this.aiRegistry.restoreGovernedSnapshot(key, result.snapshotId, result.sha256); }
-      catch { throw new Error('Rollback audit failed and automatic configuration recovery failed; inspect God Mode recovery snapshots immediately.'); }
+      catch { throw new Error('Rollback audit failed and automatic configuration recovery failed; inspect protected system-control recovery snapshots immediately.'); }
       throw error;
     });
     return { ...result, audited: true };
@@ -128,7 +128,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     if (!body?.reason || body.reason.trim().length < 8 || body.reason.length > 500) {
       throw new ForbiddenException('A meaningful change reason (8–500 characters) is required.');
     }
@@ -148,7 +148,7 @@ export class GodModeController {
       });
     } catch (auditError) {
       try { this.aiRegistry.restoreGovernedSnapshot(key, result.snapshotId, result.sha256); }
-      catch { throw new Error('AI configuration audit failed and automatic recovery failed; inspect God Mode recovery snapshots immediately.'); }
+      catch { throw new Error('AI configuration audit failed and automatic recovery failed; inspect protected system-control recovery snapshots immediately.'); }
       throw auditError;
     }
     return { ...result, audited: true };
@@ -176,7 +176,7 @@ export class GodModeController {
   async updateValidationPolicy(@Req() request: Request, @Body() body: { value?: unknown }) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     return this.configuration.updateValidationPolicy(body?.value, actorId);
   }
 
@@ -193,7 +193,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     return this.databaseCredentials.rotatePassword(body?.newPassword ?? '', actorId, body?.reason);
   }
 
@@ -228,7 +228,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     if (!body?.role || !body.module?.trim() || !body.action?.trim() || !body.scope?.trim()) {
       throw new ForbiddenException('Role, module, action and scope are required.');
     }
@@ -325,7 +325,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
 
     const module = body?.module?.trim();
     const resourceName = body?.resource?.trim();
@@ -399,7 +399,7 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     if (!body?.lifecycle) throw new ForbiddenException('Lifecycle state is required.');
 
     const current = this.registry.getModule(moduleId);
@@ -455,7 +455,7 @@ export class GodModeController {
   async configurationRollback(@Req() request: Request, @Param('stableId') stableId: string, @Param('version') version: string) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     return this.configuration.rollback(stableId, Number(version), actorId);
   }
 
@@ -467,13 +467,13 @@ export class GodModeController {
   ) {
     await this.assertGod(request);
     const actorId = (request.user as { userId?: string }).userId;
-    if (!actorId) throw new ForbiddenException('God Mode identity required.');
+    if (!actorId) throw new ForbiddenException('Protected system authority is required.');
     return this.configuration.update(stableId, body?.value, actorId, body?.reason);
   }
 
   private async assertGod(request: Request): Promise<void> {
     const userId = (request.user as { userId?: string } | undefined)?.userId;
-    if (!userId) throw new ForbiddenException('God Mode identity required.');
+    if (!userId) throw new ForbiddenException('Protected system authority is required.');
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -485,7 +485,7 @@ export class GodModeController {
       user.email?.toLowerCase() !== GodModeService.GOD_EMAIL ||
       user.role !== UserRole.SUPER_ADMIN
     ) {
-      throw new ForbiddenException('God Mode identity required.');
+      throw new ForbiddenException('Protected system authority is required.');
     }
   }
 }

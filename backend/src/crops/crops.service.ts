@@ -213,10 +213,28 @@ export class CropsService {
       ownerId: farm.ownerId,
     });
 
+    this.validateCropField('farmId', farmId);
     const normalizedName = this.validateCropName(input.name);
+    const normalizedVariety = this.validateOptionalCropField('variety', input.variety) as string | undefined;
+    const normalizedSeason = this.validateCropField(
+      'season',
+      input.season ?? options.defaultSeason,
+    ) as CropSeason;
+    const normalizedStatus = this.validateOptionalCropField(
+      'status',
+      input.status ?? options.defaultStatus,
+    ) as CropStatus | undefined;
     const sowingDate =
       input.sowingDate ??
       options.defaultSowingDate;
+    this.validateOptionalCropField('sowingDate', sowingDate);
+    const normalizedHarvestDate = this.validateOptionalCropField(
+      'harvestDate',
+      input.harvestDate,
+    ) as Date | undefined;
+    const normalizedArea = this.validateOptionalCropField('area', input.area) as number | undefined;
+    const normalizedUnit = this.validateOptionalCropField('unit', input.unit) as string | undefined;
+    const normalizedNotes = this.validateOptionalCropField('notes', input.notes) as string | undefined;
 
     /*
      * Intake historically prevented duplicate same-day Crop creation.
@@ -267,22 +285,18 @@ export class CropsService {
         data: {
           farmId: farm.id,
           name: normalizedName,
-          variety: input.variety,
-          season:
-            input.season ??
-            options.defaultSeason,
-          status:
-            input.status ??
-            options.defaultStatus,
+          variety: normalizedVariety,
+          season: normalizedSeason,
+          status: normalizedStatus,
           sowingDate:
             sowingDate ??
             (options.preserveNullDates ? null : undefined),
           harvestDate:
-            input.harvestDate ??
+            normalizedHarvestDate ??
             (options.preserveNullDates ? null : undefined),
-          area: input.area,
-          unit: input.unit,
-          notes: input.notes,
+          area: normalizedArea,
+          unit: normalizedUnit,
+          notes: normalizedNotes,
         },
       });
 
@@ -311,22 +325,18 @@ export class CropsService {
         data: {
           farmId: farm.id,
           name: normalizedName,
-          variety: input.variety,
-          season:
-            input.season ??
-            options.defaultSeason,
-          status:
-            input.status ??
-            options.defaultStatus,
+          variety: normalizedVariety,
+          season: normalizedSeason,
+          status: normalizedStatus,
           sowingDate:
             sowingDate ??
             (options.preserveNullDates ? null : undefined),
           harvestDate:
-            input.harvestDate ??
+            normalizedHarvestDate ??
             (options.preserveNullDates ? null : undefined),
-          area: input.area,
-          unit: input.unit,
-          notes: input.notes,
+          area: normalizedArea,
+          unit: normalizedUnit,
+          notes: normalizedNotes,
         },
       });
 
@@ -584,22 +594,35 @@ export class CropsService {
       ),
     });
 
-    let updateData = {
-      ...dto,
-      sowingDate: dto.sowingDate
-        ? new Date(dto.sowingDate)
+    const updateData = {
+      name: dto.name !== undefined
+        ? this.validateCropName(dto.name)
         : undefined,
-      harvestDate: dto.harvestDate
-        ? new Date(dto.harvestDate)
+      variety: dto.variety !== undefined
+        ? this.validateCropField('variety', dto.variety) as string
+        : undefined,
+      season: dto.season !== undefined
+        ? this.validateCropField('season', dto.season) as CropSeason
+        : undefined,
+      status: dto.status !== undefined
+        ? this.validateCropField('status', dto.status) as CropStatus
+        : undefined,
+      sowingDate: dto.sowingDate !== undefined
+        ? this.validateCropField('sowingDate', new Date(dto.sowingDate)) as Date
+        : undefined,
+      harvestDate: dto.harvestDate !== undefined
+        ? this.validateCropField('harvestDate', new Date(dto.harvestDate)) as Date
+        : undefined,
+      area: dto.area !== undefined
+        ? this.validateCropField('area', dto.area) as number
+        : undefined,
+      unit: dto.unit !== undefined
+        ? this.validateCropField('unit', dto.unit) as string
+        : undefined,
+      notes: dto.notes !== undefined
+        ? this.validateCropField('notes', dto.notes) as string
         : undefined,
     };
-
-    if (dto.name !== undefined) {
-      updateData = {
-        ...updateData,
-        name: this.validateCropName(dto.name),
-      };
-    }
 
     const performUpdate = async (tx: Prisma.TransactionClient) => {
       const updated = await tx.crop.update({
@@ -624,20 +647,28 @@ export class CropsService {
   }
 
   private validateCropName(name: string): string {
-    const result = this.registry.validateResourceField(
-      'crop',
-      'name',
-      name,
-    );
+    return this.validateCropField('name', name) as string;
+  }
 
+  private validateOptionalCropField(
+    fieldName: string,
+    value: unknown,
+  ): unknown {
+    return value === undefined
+      ? undefined
+      : this.validateCropField(fieldName, value);
+  }
+
+  private validateCropField(fieldName: string, value: unknown): unknown {
+    const result = this.registry.validateResourceField('crop', fieldName, value);
     if (!result.valid) {
       throw new BadRequestException({
-        message: 'Invalid crop name.',
+        message: `Invalid crop field: ${fieldName}.`,
+        field: fieldName,
         errors: result.errors,
       });
     }
-
-    return result.value as string;
+    return result.value;
   }
 
   async restore(

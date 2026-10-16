@@ -48,10 +48,10 @@ export class AiModelLinkController {
   }
 
   private async assertGodMode(request: ModelAdminRequest): Promise<void> {
-    if (request.user?.role !== UserRole.SUPER_ADMIN || !request.user.userId) throw new UnauthorizedException('God Mode authority is required for AI model connection changes.');
+    if (request.user?.role !== UserRole.SUPER_ADMIN || !request.user.userId) throw new UnauthorizedException('Protected system authority is required for AI model connection changes.');
     const user = await this.prisma.user.findUnique({ where: { id: request.user.userId }, select: { email: true, role: true, authorityTier: true } });
     if (user?.role !== UserRole.SUPER_ADMIN || user.authorityTier !== AuthorityTier.SYSTEM_GOD || user.email?.toLowerCase() !== 'jimson@jimson.jimson') {
-      throw new UnauthorizedException('Only the canonical God Mode identity can change AI model connections.');
+      throw new UnauthorizedException('Only the protected system-authority identity can change AI model connections.');
     }
   }
 

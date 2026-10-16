@@ -35,7 +35,7 @@ describe('GodModeController governed AI configuration audit recovery', () => {
   it('surfaces an explicit recovery failure if audit and automatic restoration both fail', async () => {
     audit.create.mockResolvedValueOnce({ id: 'request-audit' }).mockRejectedValueOnce(new Error('audit store unavailable'));
     aiRegistry.restoreGovernedSnapshot.mockImplementation(() => { throw new Error('restore failed'); });
-    await expect(controller.updateAiConfiguration(request, 'providerInventory', { value: { providers: [] }, expectedSha256: 'a'.repeat(64), reason: 'Approved provider inventory change' })).rejects.toThrow('AI configuration audit failed and automatic recovery failed; inspect God Mode recovery snapshots immediately.');
+    await expect(controller.updateAiConfiguration(request, 'providerInventory', { value: { providers: [] }, expectedSha256: 'a'.repeat(64), reason: 'Approved provider inventory change' })).rejects.toThrow('AI configuration audit failed and automatic recovery failed; inspect protected system-control recovery snapshots immediately.');
     expect(aiRegistry.restoreGovernedSnapshot).toHaveBeenCalledWith('providerInventory', result.snapshotId, result.sha256);
   });
 

@@ -6,6 +6,7 @@ import { createResourceLineage, createResourceMovement } from './movement-integr
 import { AuditService } from '../audit/audit.service';
 import { ResourceRelationshipService } from './relationship.service';
 import { CreateTransferRequestDto } from './dto/create-transfer-request.dto';
+import { APPROVAL_POLICIES, isApprovalActionAllowed } from '../authorization/approval-policy';
 
 @Injectable()
 export class ResourceTransferRequestService {
@@ -149,7 +150,15 @@ export class ResourceTransferRequestService {
   async accept(id: string, actorId: string) { return this.complete(id, actorId, false); }
 
   async approve(id: string, actorId: string, role: UserRole, approvalReason?: string) {
-    if (!this.isPrivileged(role)) throw new ForbiddenException('Administrator approval is required for this operation.');
+    if (!isApprovalActionAllowed('RESOURCE_TRANSFER_APPROVAL', role)) {
+      throw new ForbiddenException('Administrator approval is required for this high-risk operation.');
+    }
+    if (
+      APPROVAL_POLICIES.RESOURCE_TRANSFER_APPROVAL.requiresReason &&
+      !approvalReason?.trim()
+    ) {
+      throw new BadRequestException('An approval reason is required for this high-risk operation.');
+    }
     const request = await this.getPending(id);
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.resourceTransferRequest.updateMany({
@@ -356,7 +365,7 @@ export class ResourceTransferRequestService {
   }
 
   private isPrivileged(role: UserRole) {
-    return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN || role === UserRole.STATE_ADMIN || role === UserRole.DISTRICT_ADMIN;
+    return isApprovalActionAllowed('RESOURCE_TRANSFER_MANAGEMENT', role);
   }
 
   private async nextRequestNumber() {

@@ -649,10 +649,17 @@ export function HistoryPage() {
 
   async function handleApproveTransfer(requestId: string) {
     if (!accessToken || !canApproveTransfers) return
+    const approvalReason = window.prompt(
+      'Enter the reason for approving this high-risk resource transfer:',
+    )?.trim()
+    if (!approvalReason) {
+      setError('Approval cancelled. A reason is required for this high-risk transfer.')
+      return
+    }
 
     try {
       setTransferBusy('approve:' + requestId)
-      await api.approveTransfer(requestId, accessToken)
+      await api.approveTransfer(requestId, accessToken, approvalReason)
       setAdministrativeTransfers((current) => current.filter((item) => item.id !== requestId))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to approve transfer request.')

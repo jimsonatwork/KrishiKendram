@@ -477,6 +477,30 @@ describe('RegistryService field validation integration', () => {
     );
   });
 
+  it('applies global validation policy using canonical Registry field IDs behind resource aliases', () => {
+    registry.registerField({
+      name: 'cropName',
+      type: 'string',
+      validation: { required: true, minLength: 1, maxLength: 500 },
+      overrideMode: 'EXTENDABLE',
+      overridableValidation: ['minLength', 'maxLength'],
+    });
+    registry.register({
+      name: 'crop',
+      module: 'farms',
+      model: 'Crop',
+      fields: { name: { definition: 'cropName' } },
+    });
+    (registry as any).validationPolicy = {
+      defaults: { fields: { cropName: { minLength: 4 } } },
+      modules: {},
+      resources: {},
+    };
+
+    expect(registry.validateResourceField('crop', 'name', 'Rice').valid).toBe(true);
+    expect(registry.validateResourceField('crop', 'name', 'Rye').valid).toBe(false);
+  });
+
   it('rejects an unknown resource field', () => {
     const result = registry.validateResourceField(
       'farm',
