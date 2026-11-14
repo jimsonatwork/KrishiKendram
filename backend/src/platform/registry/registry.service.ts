@@ -82,6 +82,17 @@ export class RegistryService implements OnModuleInit {
           `Resource '${definition.name}' capability '${capability.action}' declares duplicate scopes.`,
         );
       }
+      for (const [scope, roles] of Object.entries(capability.roleGrants ?? {})) {
+        if (!scopes.has(scope as (typeof capability.scopes)[number])) {
+          throw new Error('Resource ' + definition.name + ' capability ' + capability.action + ' assigns roles to undeclared scope ' + scope + '.');
+        }
+        if (!Array.isArray(roles) || roles.length === 0) {
+          throw new Error('Resource ' + definition.name + ' capability ' + capability.action + ' scope ' + scope + ' must declare at least one role when role grants are configured.');
+        }
+        if (new Set(roles).size !== roles.length) {
+          throw new Error('Resource ' + definition.name + ' capability ' + capability.action + ' scope ' + scope + ' declares duplicate role grants.');
+        }
+      }
     }
   }
 

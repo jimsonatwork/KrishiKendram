@@ -46,6 +46,7 @@ export type SuperControlPermission = {
   action: string
   scope: string
   inherited: boolean
+  registryDeclared: boolean
   rolePermissions: Array<{ role: string }>
 }
 
@@ -74,6 +75,26 @@ export const platformRegistry = {
     request<ModuleLifecycleStatus[]>('/registry/modules/status', {
       headers: { Authorization: `Bearer ${token}` },
     }),
+  superControlModules: (token: string) =>
+    request<{ modules: ModuleDefinition[]; statuses: ModuleLifecycleStatus[]; resources: ResourceDefinition[] }>('/admin/super-control/modules', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  updateModuleLifecycle: (token: string, moduleId: string, lifecycle: ModuleDefinition['lifecycle'], reason: string) =>
+    request<ModuleDefinition & { version: number; changedAt: string; reason: string }>('/admin/super-control/modules/' + encodeURIComponent(moduleId) + '/lifecycle', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lifecycle, reason }),
+    }),
+  moduleLifecycleHistory: (token: string, moduleId: string) =>
+    request<Array<{ id: string; actorId: string | null; description: string | null; metadata: Record<string, unknown>; createdAt: string }>>('/admin/super-control/modules/' + encodeURIComponent(moduleId) + '/lifecycle/history', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  rollbackModuleLifecycle: (token: string, moduleId: string, version: number, reason: string) =>
+    request<ModuleDefinition & { version: number; changedAt: string; reason: string }>('/admin/super-control/modules/' + encodeURIComponent(moduleId) + '/lifecycle/rollback/' + version, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }),
   fields: (token: string) =>
     request<FieldDefinition[]>('/registry/fields', {
       headers: { Authorization: `Bearer ${token}` },
@@ -86,11 +107,11 @@ export const platformRegistry = {
     request<SuperControlPermission[]>('/admin/super-control/roles/' + encodeURIComponent(role) + '/permissions', {
       headers: { Authorization: 'Bearer ' + token },
     }),
-  setSuperControlRolePermissions: (token: string, role: string, permissionIds: string[]) =>
+  setSuperControlRolePermissions: (token: string, role: string, permissionIds: string[], reason: string) =>
     request<{ role: string; permissionIds: string[] }>('/admin/super-control/roles/' + encodeURIComponent(role) + '/permissions', {
       method: 'PATCH',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ permissionIds }),
+      body: JSON.stringify({ permissionIds, reason }),
     }),
 
   credentialArtifacts: (token: string) =>

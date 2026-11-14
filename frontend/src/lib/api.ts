@@ -266,7 +266,14 @@ export type PlatformAuditEvent = {
 export type PlatformPermissionReconciliation = {
   summary: { declaredCount: number; persistedResourcePermissionCount: number; coveredCount: number; missingCount: number; staleCount: number }
   declared: { module: string; resource: string; action: string; scope: string; persisted: boolean; permissionId: string | null }[]
-  stale: { id: string; module: string; resource: string | null; action: string; scope: string }[]
+  stale: { id: string; module: string; resource: string | null; action: string; scope: string; assignedRoles?: string[]; accessGrantCount?: number; disposition?: string }[]
+}
+
+export type PlatformRoleGrantReconciliation = {
+  summary: { declaredRoleGrantCount: number; persistedRoleGrantCount: number; coveredCount: number; missingCount: number; staleCount: number }
+  declared: Array<{ module: string; resource: string; action: string; scope: string; role: string; persisted: boolean; permissionId: string | null }>
+  missing: Array<{ module: string; resource: string; action: string; scope: string; role: string; persisted: boolean; permissionId: string | null }>
+  stale: Array<{ permissionId: string; module: string; resource: string | null; action: string; scope: string; role: string; disposition: string }>
 }
 
 export type PlatformPermission = {
@@ -277,6 +284,7 @@ export type PlatformPermission = {
   action: string
   scope: string
   inherited: boolean
+  registryDeclared: boolean
   rolePermissions: { role: string }[]
   fieldPermissions: { field: string; effect: string }[]
 }
@@ -310,6 +318,22 @@ export const api = {
   platformPermissionReconciliation: (token: string) =>
     request<PlatformPermissionReconciliation>('/platform/permissions/reconciliation', {
       headers: { Authorization: 'Bearer ' + token },
+    }),
+  platformPermissionReconcileRegistry: (token: string, reason: string) =>
+    request<{ createdCount: number; created: Array<{ id: string; module: string; resource: string; action: string; scope: string }>; roleGrantsChanged: number; stalePreservedCount: number; reconciliation: PlatformPermissionReconciliation }>('/platform/permissions/reconcile-registry', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ reason }),
+    }),
+  platformRoleGrantReconciliation: (token: string) =>
+    request<PlatformRoleGrantReconciliation>('/platform/permissions/role-grant-reconciliation', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  platformRoleGrantReconcileRegistry: (token: string, reason: string) =>
+    request<{ createdCount: number; created: Array<{ id: string; permissionId: string; module: string; resource: string; action: string; scope: string; role: string }>; removedCount: number; stalePreservedCount: number; reconciliation: PlatformRoleGrantReconciliation }>('/platform/permissions/reconcile-registry-role-grants', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ reason }),
     }),
   platformAuditRecent: (token: string, limit = 100) =>
     request<PlatformAuditEvent[]>('/platform/audit/recent?limit=' + limit, {

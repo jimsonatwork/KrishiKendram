@@ -1050,8 +1050,20 @@ function PortalLayout({
               href: '/app/intake',
               icon: <Cloud />,
             },
+            ...(user.role === 'ADMIN' ? [
+              {
+                label: 'Modules',
+                href: '/app/modules',
+                icon: <Boxes />,
+              },
+              {
+                label: 'Permissions',
+                href: '/app/permissions',
+                icon: <ShieldCheck />,
+              },
+            ] : []),
           ],
-    [isAdmin],
+    [isAdmin, user.role],
   )
 
   const handleLogout = async () => {

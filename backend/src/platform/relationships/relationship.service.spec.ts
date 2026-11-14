@@ -155,6 +155,36 @@ describe('ResourceRelationshipService', () => {
     ]);
   });
 
+  it('records the acting administrator as provenance for an owner transfer', async () => {
+    const effectiveAt = new Date('2026-09-27T00:00:00Z');
+    findFirst
+      .mockResolvedValueOnce({ id: 'relationship-old', userId: 'source-owner', validFrom: new Date('2026-01-01T00:00:00Z') })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'relationship-old', userId: 'source-owner' });
+    evidenceCreate.mockResolvedValue({ id: 'evidence-1' });
+    create.mockResolvedValue({ id: 'relationship-new', userId: 'destination-owner' });
+    movementFindFirst.mockResolvedValue(null);
+    movementCreate.mockResolvedValue({ id: 'movement-1' });
+    updateMany.mockResolvedValue({ count: 1 });
+
+    const service = new ResourceRelationshipService(prisma);
+    await service.transferOwnerRelationship(
+      tx, 'farm', 'farm-1', 'source-owner', 'destination-owner', effectiveAt,
+      'Approved transfer', 'TX-1', { referenceType: 'SALE_DEED', referenceValue: 'SD-1' },
+      undefined, 'admin-1',
+    );
+
+    expect(evidenceCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ createdBy: 'admin-1', updatedBy: 'admin-1' }),
+    }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ createdBy: 'admin-1', updatedBy: 'admin-1' }),
+    }));
+    expect(movementCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ createdBy: 'admin-1', updatedBy: 'admin-1' }),
+    }));
+  });
+
   it('rejects a transfer that is backdated before the active ownership start', async () => {
     const effectiveAt = new Date('2026-09-25T00:00:00Z');
     findFirst.mockResolvedValueOnce({

@@ -16,8 +16,8 @@ describe('Marketplace profiles, favorites, messaging and RFQs', () => {
       marketplaceMessage:{findMany:jest.fn().mockResolvedValue([]),findUnique:jest.fn(),findFirst:jest.fn().mockResolvedValue(null),create:jest.fn().mockResolvedValue({id:'message-1',body:'Hello'}),update:jest.fn()},
       marketplaceOrder:{findUnique:jest.fn().mockResolvedValue({id:'order-1',buyerId:'buyer-1',sellerId:'seller-2',listingId:'listing-1',status:'ACCEPTED'}),count:jest.fn().mockResolvedValue(0)},
       marketplaceReview:{aggregate:jest.fn().mockResolvedValue({_count:{_all:0},_avg:{rating:null}})},
-      marketplaceRFQ:{create:jest.fn().mockResolvedValue({id:'rfq-1',status:'OPEN'}),findUnique:jest.fn().mockResolvedValue({id:'rfq-1',buyerId:'buyer-1',status:'OPEN'}),findMany:jest.fn().mockResolvedValue([]),update:jest.fn().mockResolvedValue({id:'rfq-1',status:'AWARDED'})},
-      marketplaceRFQResponse:{upsert:jest.fn().mockResolvedValue({id:'response-1',status:'SUBMITTED'}),findUnique:jest.fn().mockResolvedValue({id:'response-1',rfqId:'rfq-1',status:'SUBMITTED',rfq:{id:'rfq-1',buyerId:'buyer-1',status:'OPEN'}}),update:jest.fn().mockResolvedValue({id:'response-1',status:'ACCEPTED'}),updateMany:jest.fn()},
+      marketplaceRFQ:{create:jest.fn().mockResolvedValue({id:'rfq-1',status:'OPEN'}),findUnique:jest.fn().mockResolvedValue({id:'rfq-1',buyerId:'buyer-1',status:'OPEN'}),findMany:jest.fn().mockResolvedValue([]),update:jest.fn().mockResolvedValue({id:'rfq-1',status:'AWARDED'}),updateMany:jest.fn().mockResolvedValue({count:1})},
+      marketplaceRFQResponse:{upsert:jest.fn().mockResolvedValue({id:'response-1',status:'SUBMITTED'}),findUnique:jest.fn().mockResolvedValue({id:'response-1',rfqId:'rfq-1',status:'SUBMITTED',rfq:{id:'rfq-1',buyerId:'buyer-1',status:'OPEN'}}),update:jest.fn().mockResolvedValue({id:'response-1',status:'ACCEPTED'}),updateMany:jest.fn().mockResolvedValue({count:1})},
       $transaction:jest.fn(),
     };
     audit={createInTransaction:jest.fn().mockResolvedValue(undefined)};
@@ -25,8 +25,8 @@ describe('Marketplace profiles, favorites, messaging and RFQs', () => {
       marketplaceSellerProfile:{upsert:prisma.marketplaceSellerProfile.upsert},
       marketplaceFavorite:{upsert:prisma.marketplaceFavorite.upsert,update:prisma.marketplaceFavorite.update},
       marketplaceMessage:{create:prisma.marketplaceMessage.create,update:prisma.marketplaceMessage.update},
-      marketplaceRFQ:{create:prisma.marketplaceRFQ.create,update:prisma.marketplaceRFQ.update},
-      marketplaceRFQResponse:{upsert:prisma.marketplaceRFQResponse.upsert,update:prisma.marketplaceRFQResponse.update,updateMany:prisma.marketplaceRFQResponse.updateMany},
+      marketplaceRFQ:{create:prisma.marketplaceRFQ.create,update:prisma.marketplaceRFQ.update,updateMany:prisma.marketplaceRFQ.updateMany},
+      marketplaceRFQResponse:{upsert:prisma.marketplaceRFQResponse.upsert,findUnique:prisma.marketplaceRFQResponse.findUnique,update:prisma.marketplaceRFQResponse.update,updateMany:prisma.marketplaceRFQResponse.updateMany},
     }));
     service=new MarketplaceService(prisma,{assertCan:jest.fn().mockResolvedValue(undefined)} as any,audit,{validateResourceField:jest.fn(()=>({valid:true}))} as any);
   });
@@ -66,7 +66,8 @@ describe('Marketplace profiles, favorites, messaging and RFQs', () => {
   it('allows the RFQ owner to award a submitted quotation and records audit',async()=>{
     const result=await service.decideRFQResponse('buyer-1',UserRole.FARMER,'rfq-1','response-1',{status:'ACCEPTED',reason:'Best delivered price'} as any);
     expect(result).toMatchObject({rfqStatus:'AWARDED',notice:expect.stringContaining('does not create an order')});
-    expect(prisma.marketplaceRFQ.update).toHaveBeenCalledWith({where:{id:'rfq-1'},data:{status:'AWARDED'}});
+    expect(prisma.marketplaceRFQ.updateMany).toHaveBeenCalledWith({where:{id:'rfq-1',buyerId:'buyer-1',status:'OPEN'},data:{status:'AWARDED'}});
+    expect(prisma.marketplaceRFQResponse.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({id:'response-1',rfqId:'rfq-1',status:'SUBMITTED',OR:[{validUntil:null},{validUntil:{gt:expect.any(Date)}}]}),data:{status:'ACCEPTED'}}));
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({action:'DECIDE_MARKETPLACE_RFQ_RESPONSE'}));
   });
 });

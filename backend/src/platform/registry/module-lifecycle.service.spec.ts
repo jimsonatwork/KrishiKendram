@@ -183,4 +183,131 @@ describe('ModuleLifecycleService', () => {
       ).toEqual([]);
     });
   });
+
+
+describe('ModuleLifecycleService persistence and governance', () => {
+  const makeRegistry = () => {
+    const registry = new RegistryService({ validate: jest.fn() } as any, {} as any);
+    registry.registerModule({ id: 'platform', name: 'Platform', lifecycle: 'ACTIVE' });
+    registry.registerModule({ id: 'farms', name: 'Farms', lifecycle: 'ACTIVE' });
+    registry.registerModule({ id: 'reports', name: 'Reports', lifecycle: 'ACTIVE', dependencies: ['farms'] });
+    return registry;
+  };
+
+  it('restores persisted module lifecycle state at startup', async () => {
+    const registry = makeRegistry();
+    const prisma = {
+      systemSetting: {
+        findUnique: jest.fn().mockResolvedValue({
+          value: { version: 3, modules: { farms: 'DISABLED' } },
+        }),
+      },
+    };
+    const service = new ModuleLifecycleService(registry, prisma as any, {} as any);
+    await service.onModuleInit();
+    expect(service.getState('farms')).toBe('DISABLED');
+    expect(service.getState('platform')).toBe('ACTIVE');
+  });
+
+  it('persists lifecycle changes with versioned audit history in one transaction', async () => {
+    const registry = makeRegistry();
+    const tx = {
+      systemSetting: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const prisma = {
+      systemSetting: { findUnique: jest.fn() },
+      $transaction: jest.fn(async (callback: (client: unknown) => unknown) => callback(tx)),
+      auditEvent: { findMany: jest.fn() },
+    };
+    const audit = { createInTransaction: jest.fn().mockResolvedValue({ id: 'audit-1' }) };
+    const service = new ModuleLifecycleService(registry, prisma as any, audit as any);
+
+    const result = await service.updateLifecycle(
+      'reports',
+      'DISABLED',
+      'admin-1',
+      'Temporarily pause the reports workspace',
+    );
+
+    expect(result).toMatchObject({ id: 'reports', lifecycle: 'DISABLED', version: 1 });
+    expect(tx.systemSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'registry.modules.lifecycle' },
+      create: expect.objectContaining({
+        id: 'registry-modules-lifecycle',
+        value: expect.objectContaining({ version: 1, modules: { reports: 'DISABLED' } }),
+      }),
+    }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        actorId: 'admin-1',
+        action: 'PLATFORM_MODULE_LIFECYCLE_UPDATED',
+        metadata: expect.objectContaining({ version: 1, from: 'ACTIVE', to: 'DISABLED' }),
+      }),
+    );
+    expect(service.getState('reports')).toBe('DISABLED');
+  });
+
+  it('rolls back to a recorded prior state as a new audited version', async () => {
+    const registry = makeRegistry();
+    registry.setModuleLifecycle('reports', 'DISABLED');
+    const tx = {
+      systemSetting: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'registry-modules-lifecycle',
+          value: { version: 4, modules: { reports: 'DISABLED' } },
+        }),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const prisma = {
+      systemSetting: { findUnique: jest.fn() },
+      $transaction: jest.fn(async (callback: (client: unknown) => unknown) => callback(tx)),
+      auditEvent: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'audit-v4',
+          metadata: { version: 4, from: 'ACTIVE', to: 'DISABLED' },
+        }]),
+      },
+    };
+    const audit = { createInTransaction: jest.fn().mockResolvedValue({ id: 'audit-v5' }) };
+    const service = new ModuleLifecycleService(registry, prisma as any, audit as any);
+
+    const result = await service.rollbackLifecycle(
+      'reports',
+      4,
+      'admin-1',
+      'Restore reports after the maintenance window',
+    );
+
+    expect(result).toMatchObject({ id: 'reports', lifecycle: 'ACTIVE', version: 5 });
+    expect(audit.createInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'PLATFORM_MODULE_LIFECYCLE_UPDATED',
+        metadata: expect.objectContaining({ version: 5, from: 'DISABLED', to: 'ACTIVE' }),
+      }),
+    );
+  });
+
+  it('prevents disabling a module while an active dependent still relies on it', async () => {
+    const registry = makeRegistry();
+    const service = new ModuleLifecycleService(registry, {} as any, {} as any);
+    await expect(
+      service.updateLifecycle('farms', 'DISABLED', 'admin-1', 'Pause the farms workspace safely'),
+    ).rejects.toThrow('Disable dependent modules first: reports.');
+  });
+
+  it('protects the platform root from disable or deprecation', async () => {
+    const registry = makeRegistry();
+    const service = new ModuleLifecycleService(registry, {} as any, {} as any);
+    await expect(
+      service.updateLifecycle('platform', 'DISABLED', 'god-1', 'Attempt to disable platform'),
+    ).rejects.toThrow('The platform root module cannot be disabled or deprecated.');
+  });
+});
+
 });

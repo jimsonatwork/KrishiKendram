@@ -112,6 +112,7 @@ describe('LivestockService', () => {
 
     prisma.livestock.create.mockResolvedValue(created);
 
+    const acquiredAt = new Date('2026-09-20T00:00:00.000Z');
     const result = await service.create(
       'user-1',
       UserRole.FARMER,
@@ -120,6 +121,7 @@ describe('LivestockService', () => {
         species: '  Cattle  ',
         name: '  Lakshmi  ',
         count: 2,
+        acquiredAt: acquiredAt.toISOString(),
       },
     );
 
@@ -141,6 +143,9 @@ describe('LivestockService', () => {
       'species',
       '  Cattle  ',
     );
+    expect(registry.validateResourceField).toHaveBeenCalledWith(
+      'livestock', 'acquiredAt', acquiredAt,
+    );
 
     expect(prisma.livestock.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -149,6 +154,7 @@ describe('LivestockService', () => {
         name: 'Lakshmi',
         count: 2,
         status: 'ACTIVE',
+        acquiredAt,
       }),
     });
 
@@ -221,6 +227,21 @@ describe('LivestockService', () => {
     expect(relationships.createOwnerRelationship).not.toHaveBeenCalled();
   });
 
+  it('validates default herd count and status through the central Registry', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1' });
+    prisma.livestock.create.mockResolvedValue({ id: 'livestock-defaults' });
+
+    await service.create('user-1', UserRole.FARMER, {
+      farmId: 'farm-1', species: 'Cattle',
+    });
+
+    expect(registry.validateResourceField).toHaveBeenCalledWith('livestock', 'count', 1);
+    expect(registry.validateResourceField).toHaveBeenCalledWith('livestock', 'status', 'ACTIVE');
+    expect(prisma.livestock.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ count: 1, status: 'ACTIVE' }),
+    });
+  });
+
   it('reads only active livestock after authorization', async () => {
     const item = {
       id: 'livestock-1',
@@ -267,7 +288,7 @@ describe('LivestockService', () => {
     });
   });
 
-  it('updates livestock without allowing farm reassignment', async () => {
+  it('updates livestock fields without changing its parent farm', async () => {
     prisma.livestock.findFirst.mockResolvedValue({
       id: 'livestock-1',
       farmId: 'farm-1',
@@ -290,7 +311,6 @@ describe('LivestockService', () => {
       UserRole.FARMER,
       'livestock-1',
       {
-        farmId: 'farm-999',
         species: ' Buffalo ',
         count: 3,
       },
@@ -313,6 +333,19 @@ describe('LivestockService', () => {
         resourceId: 'livestock-1',
       }),
     );
+  });
+
+  it('rejects attempts to move livestock to another farm through ordinary update', async () => {
+    prisma.livestock.findFirst.mockResolvedValue({
+      id: 'livestock-1', farmId: 'farm-1', deletedAt: null,
+      farm: { ownerId: 'user-1', deletedAt: null },
+    });
+
+    await expect(service.update('user-1', UserRole.FARMER, 'livestock-1', {
+      farmId: 'farm-999',
+    } as any)).rejects.toThrow('Livestock cannot be moved to another farm through update.');
+
+    expect(prisma.livestock.update).not.toHaveBeenCalled();
   });
 
   it('does not reset herd count or lifecycle status during a sparse update', async () => {
@@ -518,11 +551,27 @@ describe('LivestockService', () => {
       farm: { id: 'farm-1', ownerId: 'farm-owner' },
     };
     prisma.livestock.findMany.mockResolvedValue([archived]);
+    prisma.resourceRelationship.findMany.mockResolvedValue([{ resourceId: 'livestock-archived' }]);
     prisma.resourceRelationship.findFirst.mockResolvedValue({ userId: 'former-active-owner' });
 
     const result = await service.findArchived('former-active-owner', UserRole.FARMER);
 
     expect(result).toEqual([archived]);
+    expect(prisma.resourceRelationship.findMany).toHaveBeenCalledWith({
+      where: { resourceType: 'livestock', relationshipType: 'OWNER', userId: 'former-active-owner' },
+      select: { resourceId: true },
+    });
+    expect(prisma.livestock.findMany).toHaveBeenCalledWith({
+      where: {
+        deletedAt: { not: null },
+        OR: [
+          { farm: { ownerId: 'former-active-owner' } },
+          { id: { in: ['livestock-archived'] } },
+        ],
+      },
+      include: { farm: true },
+      orderBy: { deletedAt: 'desc' },
+    });
     expect(prisma.resourceRelationship.findFirst).toHaveBeenCalledWith({
       where: {
         resourceType: 'livestock',

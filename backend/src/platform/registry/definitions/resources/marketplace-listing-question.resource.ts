@@ -1,5 +1,6 @@
 import { AuthorizationAction, AuthorizationScope } from '../../../authorization/authorization.types';
 import { ResourceDefinition } from '../../resource-definition.interface';
+import { marketplaceParticipantCapability } from '../marketplace-role-grants';
 
 export const marketplaceListingQuestionResource: ResourceDefinition = {
   name: 'marketplaceListingQuestion', module: 'marketplace', model: 'MarketplaceListingQuestion', ownerField: 'askerId',
@@ -13,9 +14,9 @@ export const marketplaceListingQuestionResource: ResourceDefinition = {
   },
   searchableFields: ['question', 'answer', 'listingId'], sortableFields: ['createdAt', 'answeredAt'], defaultSort: 'createdAt:desc',
   capabilities: [
-    { action: AuthorizationAction.READ, scopes: [AuthorizationScope.OWN, AuthorizationScope.PUBLIC] },
-    { action: AuthorizationAction.CREATE, scopes: [AuthorizationScope.OWN] },
-    { action: AuthorizationAction.UPDATE, scopes: [AuthorizationScope.OWN] },
+    marketplaceParticipantCapability(AuthorizationAction.READ, [AuthorizationScope.OWN, AuthorizationScope.PUBLIC]),
+    marketplaceParticipantCapability(AuthorizationAction.CREATE, [AuthorizationScope.OWN]),
+    marketplaceParticipantCapability(AuthorizationAction.UPDATE, [AuthorizationScope.OWN]),
   ],
   permissions: ['READ', 'CREATE', 'UPDATE'], scopes: ['OWN', 'PUBLIC'], features: ['participant-private', 'audit-history', 'listing-owner-answer'],
 };

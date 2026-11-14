@@ -4,6 +4,7 @@
 
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common'
@@ -75,6 +76,25 @@ export class UsersService {
     private readonly registry: RegistryService,
     private readonly auditService: AuditService,
   ) {}
+
+  private async assertActiveSuperAdmin(
+    tx: Prisma.TransactionClient,
+    actorId: string | undefined,
+    message: string,
+    canonicalGodModeOnly = false,
+  ) {
+    const actor = actorId
+      ? await tx.user.findUnique({
+          where: { id: actorId },
+          select: { role: true, status: true, email: true },
+        })
+      : null;
+    if (!actor || actor.role !== UserRole.SUPER_ADMIN || actor.status !== UserStatus.ACTIVE ||
+        (canonicalGodModeOnly && actor.email?.toLowerCase() !== 'jimson@jimson.jimson')) {
+      throw new ForbiddenException(message);
+    }
+    return actor;
+  }
 
   // ==========================================================
   // PART 03A - USER LIST
@@ -346,12 +366,20 @@ export class UsersService {
             'User not found',
           )
         }
-        const actor = actorId ? await tx.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (currentUser.email?.toLowerCase() === 'jimson@jimson.jimson' && !actorIsGodMode) throw new BadRequestException('Only the protected system authority can modify this account');
+        const actor = actorId ? await tx.user.findUnique({ where: { id: actorId }, select: { email: true, role: true, status: true } }) : null;
+        const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.status === UserStatus.ACTIVE && actor.email?.toLowerCase() === 'jimson@jimson.jimson';
+        if (currentUser.email?.toLowerCase() === 'jimson@jimson.jimson' && !actorIsGodMode) throw new ForbiddenException('Only the active canonical God Mode Super Admin can modify this account');
+        if ((dto.role !== undefined || (dto.status !== undefined && currentUser.role === UserRole.SUPER_ADMIN)) &&
+            (actor?.role !== UserRole.SUPER_ADMIN || actor.status !== UserStatus.ACTIVE)) {
+          throw new ForbiddenException('Only an active Super Admin may change user roles or the status of a Super Admin account');
+        }
+        if (dto.status === UserStatus.DELETED || dto.status === UserStatus.PENDING_DELETE) {
+          throw new BadRequestException('Use the dedicated user deletion workflow to mark an account for deletion');
+        }
 
         if (
           currentUser.status === UserStatus.DELETED &&
-          dto.status !== undefined &&
-          dto.status !== UserStatus.DELETED
+          dto.status !== undefined
         ) {
           throw new BadRequestException(
             'Deleted users cannot be changed through normal editing',
@@ -360,8 +388,7 @@ export class UsersService {
 
         if (
           currentUser.status === UserStatus.PENDING_DELETE &&
-          dto.status !== undefined &&
-          dto.status !== UserStatus.PENDING_DELETE
+          dto.status !== undefined
         ) {
           throw new BadRequestException(
             'Users pending deletion must be restored through the restore endpoint',
@@ -821,6 +848,15 @@ export class UsersService {
           )
         }
 
+        if (snapshot.role !== current.role || current.role === UserRole.SUPER_ADMIN || snapshot.role === UserRole.SUPER_ADMIN) {
+          await this.assertActiveSuperAdmin(
+            tx,
+            actorId,
+            'Only an active Super Admin may restore privileged user roles or status',
+            current.email?.toLowerCase() === 'jimson@jimson.jimson' || snapshot.email?.toLowerCase() === 'jimson@jimson.jimson',
+          );
+        }
+
         if (
           snapshot.role === UserRole.SUPER_ADMIN &&
           snapshot.status === UserStatus.ACTIVE
@@ -1143,7 +1179,7 @@ updateData.refreshTokenHash = null
       )
     }
 
-    const actor = actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (users.some((user) => user.email?.toLowerCase() === 'jimson@jimson.jimson') && !actorIsGodMode) throw new BadRequestException('Only the protected system authority can delete this account');
+    const actor = actorId ? await this.prisma.user.findUnique({ where: { id: actorId }, select: { email: true, role: true } }) : null; const actorIsGodMode = actor?.role === UserRole.SUPER_ADMIN && actor.email?.toLowerCase() === 'jimson@jimson.jimson'; if (users.some((user) => user.email?.toLowerCase() === 'jimson@jimson.jimson') && !actorIsGodMode) throw new BadRequestException('Only the canonical God Mode Super Admin can delete this account');
     const activeSuperAdmins =
       users.filter(
         (user) =>
@@ -1183,6 +1219,21 @@ updateData.refreshTokenHash = null
 
     await this.prisma.$transaction(
       async (tx) => {
+        const deletesCanonicalGod = targets.some((user) => user.email?.toLowerCase() === 'jimson@jimson.jimson');
+        if (deletesCanonicalGod) {
+          await this.assertActiveSuperAdmin(
+            tx,
+            actorId,
+            'Only the active canonical God Mode Super Admin can delete this account',
+            true,
+          );
+        } else if (targets.some((user) => user.role === UserRole.SUPER_ADMIN)) {
+          await this.assertActiveSuperAdmin(
+            tx,
+            actorId,
+            'Only an active Super Admin may delete a Super Admin account',
+          );
+        }
         for (const user of targets) {
           if (
             user.status ===
@@ -1355,6 +1406,15 @@ updateData.refreshTokenHash = null
           throw new BadRequestException(
             'Only users pending deletion can be restored',
           )
+        }
+
+        if (current.role === UserRole.SUPER_ADMIN) {
+          await this.assertActiveSuperAdmin(
+            tx,
+            actorId,
+            'Only an active Super Admin may restore a Super Admin account',
+            current.email?.toLowerCase() === 'jimson@jimson.jimson',
+          );
         }
 
         if (

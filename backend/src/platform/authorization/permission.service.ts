@@ -180,7 +180,7 @@ export class PermissionService {
   }
 
   async listForAdministration() {
-    return this.prisma.permission.findMany({
+    const permissions = await this.prisma.permission.findMany({
       orderBy: [
         { module: 'asc' },
         { resource: 'asc' },
@@ -199,13 +199,71 @@ export class PermissionService {
         fieldPermissions: { select: { field: true, effect: true }, orderBy: { field: 'asc' } },
       },
     });
+    return permissions.map((permission) => ({
+      ...permission,
+      registryDeclared: permission.resource === null || this.isDeclaredCapabilityInput(
+        permission.module,
+        permission.resource,
+        permission.action,
+        permission.scope,
+      ),
+    }));
+  }
+
+  async reconcileRegistryPermissionsInTransaction(
+    tx: Prisma.TransactionClient,
+  ): Promise<Array<{ id: string; module: string; resource: string; action: string; scope: string }>> {
+    const declarations = this.registry.getAll().flatMap((resource) =>
+      (resource.capabilities ?? []).flatMap((capability) =>
+        capability.scopes.map((scope) => ({
+          module: resource.module,
+          resource: resource.name,
+          action: capability.action,
+          scope,
+        })),
+      ),
+    );
+    const persisted = await tx.permission.findMany({
+      where: { resource: { not: null } },
+      select: { module: true, resource: true, action: true, scope: true },
+    });
+    const existing = new Set(persisted.map((item) =>
+      [item.module, item.resource, item.action, item.scope].join('|'),
+    ));
+    const created: Array<{ id: string; module: string; resource: string; action: string; scope: string }> = [];
+    for (const declaration of declarations) {
+      const key = [declaration.module, declaration.resource, declaration.action, declaration.scope].join('|');
+      if (existing.has(key)) continue;
+      const permission = await tx.permission.create({
+        data: {
+          module: declaration.module,
+          section: null,
+          resource: declaration.resource,
+          action: declaration.action,
+          scope: declaration.scope,
+          inherited: true,
+        },
+        select: { id: true },
+      });
+      created.push({ id: permission.id, ...declaration });
+      existing.add(key);
+    }
+    return created;
   }
 
   async getRegistryReconciliation() {
     const resources = this.registry.getAll();
     const persisted = await this.prisma.permission.findMany({
       where: { resource: { not: null } },
-      select: { id: true, module: true, resource: true, action: true, scope: true },
+      select: {
+        id: true,
+        module: true,
+        resource: true,
+        action: true,
+        scope: true,
+        rolePermissions: { select: { role: true } },
+        accessGrants: { select: { effect: true } },
+      },
     });
 
     const declared: Array<{
@@ -241,11 +299,22 @@ export class PermissionService {
       }
     }
 
-    const stale = persisted.filter((permission) =>
-      !declaredKeys.has(
-        [permission.module, permission.resource, permission.action, permission.scope].join("|"),
-      ),
-    );
+    const stale = persisted
+      .filter((permission) =>
+        !declaredKeys.has(
+          [permission.module, permission.resource, permission.action, permission.scope].join("|"),
+        ),
+      )
+      .map((permission) => ({
+        id: permission.id,
+        module: permission.module,
+        resource: permission.resource,
+        action: permission.action,
+        scope: permission.scope,
+        assignedRoles: (permission.rolePermissions ?? []).map((item) => item.role),
+        accessGrantCount: (permission.accessGrants ?? []).length,
+        disposition: 'PRESERVE_UNTIL_REVIEW' as const,
+      }));
     const coveredCount = declared.filter((item) => item.persisted).length;
 
     return {
@@ -259,6 +328,89 @@ export class PermissionService {
       declared,
       stale,
     };
+  }
+
+  private getDeclaredRoleGrantRows(): Array<{
+    module: string;
+    resource: string;
+    action: string;
+    scope: string;
+    role: UserRole;
+  }> {
+    return this.registry.getAll().flatMap((resource) =>
+      (resource.capabilities ?? []).flatMap((capability) =>
+        Object.entries(capability.roleGrants ?? {}).flatMap(([scope, roles]) =>
+          (roles ?? []).map((role) => ({ module: resource.module, resource: resource.name, action: capability.action, scope, role })),
+        ),
+      ),
+    );
+  }
+
+  async getRegistryRoleGrantReconciliation() {
+    const declarations = this.getDeclaredRoleGrantRows();
+    const permissions = await this.prisma.permission.findMany({
+      where: { resource: { not: null } },
+      select: { id: true, module: true, resource: true, action: true, scope: true, rolePermissions: { select: { role: true } } },
+    });
+    const permissionByKey = new Map(permissions.map((permission) => [
+      [permission.module, permission.resource, permission.action, permission.scope].join('|'), permission,
+    ]));
+    const expectedRolesByKey = new Map<string, Set<UserRole>>();
+    for (const declaration of declarations) {
+      const key = [declaration.module, declaration.resource, declaration.action, declaration.scope].join('|');
+      const roles = expectedRolesByKey.get(key) ?? new Set<UserRole>();
+      roles.add(declaration.role);
+      expectedRolesByKey.set(key, roles);
+    }
+    const declared = declarations.map((declaration) => {
+      const key = [declaration.module, declaration.resource, declaration.action, declaration.scope].join('|');
+      const permission = permissionByKey.get(key);
+      return { ...declaration, persisted: Boolean(permission?.rolePermissions.some((item) => item.role === declaration.role)), permissionId: permission?.id ?? null };
+    });
+    const managedKeys = new Set(expectedRolesByKey.keys());
+    const stale = permissions.flatMap((permission) => {
+      const key = [permission.module, permission.resource, permission.action, permission.scope].join('|');
+      const expected = expectedRolesByKey.get(key);
+      if (!expected) return [];
+      return permission.rolePermissions.filter((item) => !expected.has(item.role)).map((item) => ({
+        permissionId: permission.id, module: permission.module, resource: permission.resource,
+        action: permission.action, scope: permission.scope, role: item.role,
+        disposition: 'PRESERVE_UNTIL_REVIEW' as const,
+      }));
+    });
+    const persistedRoleGrantCount = permissions
+      .filter((permission) => managedKeys.has([permission.module, permission.resource, permission.action, permission.scope].join('|')))
+      .reduce((total, permission) => total + permission.rolePermissions.length, 0);
+    const coveredCount = declared.filter((item) => item.persisted).length;
+    const missing = declared.filter((item) => !item.persisted);
+    return {
+      summary: { declaredRoleGrantCount: declarations.length, persistedRoleGrantCount, coveredCount, missingCount: missing.length, staleCount: stale.length },
+      declared, missing, stale,
+    };
+  }
+
+  async reconcileRegistryRoleGrantsInTransaction(tx: Prisma.TransactionClient): Promise<Array<{
+    id: string; permissionId: string; module: string; resource: string; action: string; scope: string; role: UserRole;
+  }>> {
+    const declarations = this.getDeclaredRoleGrantRows();
+    const permissions = await tx.permission.findMany({
+      where: { resource: { not: null } },
+      select: { id: true, module: true, resource: true, action: true, scope: true, rolePermissions: { select: { role: true } } },
+    });
+    const permissionByKey = new Map(permissions.map((permission) => [
+      [permission.module, permission.resource, permission.action, permission.scope].join('|'), permission,
+    ]));
+    const created: Array<{ id: string; permissionId: string; module: string; resource: string; action: string; scope: string; role: UserRole }> = [];
+    for (const declaration of declarations) {
+      const key = [declaration.module, declaration.resource, declaration.action, declaration.scope].join('|');
+      const permission = permissionByKey.get(key);
+      if (!permission) throw new Error('Missing Registry permission record for ' + key + '; reconcile permission declarations first.');
+      if (permission.rolePermissions.some((item) => item.role === declaration.role)) continue;
+      const rolePermission = await tx.rolePermission.create({ data: { permissionId: permission.id, role: declaration.role }, select: { id: true } });
+      created.push({ id: rolePermission.id, permissionId: permission.id, ...declaration });
+      permission.rolePermissions.push({ role: declaration.role });
+    }
+    return created;
   }
 
   async reconcileRolePermissions(

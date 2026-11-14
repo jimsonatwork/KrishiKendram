@@ -1,5 +1,6 @@
 import { AuthorizationAction, AuthorizationScope } from '../../../authorization/authorization.types';
 import { ResourceDefinition } from '../../resource-definition.interface';
+import { marketplaceParticipantCapability } from '../marketplace-role-grants';
 export const marketplaceRFQResource: ResourceDefinition = {
   name: 'marketplaceRFQ',
   module: 'marketplace',
@@ -9,7 +10,7 @@ export const marketplaceRFQResource: ResourceDefinition = {
   searchableFields: ['title','category','deliveryRegion'],
   sortableFields: ['createdAt','updatedAt','status'],
   defaultSort: 'createdAt:desc',
-  capabilities: [... [AuthorizationAction.READ,AuthorizationAction.CREATE,AuthorizationAction.UPDATE].map(action=>({action,scopes:[AuthorizationScope.OWN,AuthorizationScope.PUBLIC]}))],
+  capabilities: [AuthorizationAction.READ, AuthorizationAction.CREATE, AuthorizationAction.UPDATE].map(action => marketplaceParticipantCapability(action, [AuthorizationScope.OWN, AuthorizationScope.PUBLIC])),
   permissions: ['READ','CREATE','UPDATE'],
   scopes: ['OWN','PUBLIC'],
   features: ['bulk-sourcing','audit-history'],

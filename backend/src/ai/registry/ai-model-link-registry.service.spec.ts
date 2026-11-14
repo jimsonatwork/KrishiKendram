@@ -75,10 +75,66 @@ describe('AiModelLinkRegistryService', () => {
     expect(service.getActiveModelId()).toBe('qwen3.5:0.8b');
   });
 
+  it('rejects evaluation selection if the registry changes while the local runtime is checked', async () => {
+    service.link('qwen3.5:0.8b');
+    const versionBeforeRuntimeCheck = JSON.parse(readFileSync(filePath, 'utf8')).version;
+    global.fetch = jest.fn().mockImplementation(async () => {
+      const concurrent = JSON.parse(readFileSync(filePath, 'utf8'));
+      concurrent.version += 1;
+      concurrent.rules.concurrentChange = true;
+      writeFileSync(filePath, JSON.stringify(concurrent, null, 2));
+      return new Response(JSON.stringify({ models: [{ name: 'qwen3.5:0.8b', digest: 'test' }] }), { status: 200 });
+    }) as any;
+
+    await expect(service.selectForEvaluation('qwen3.5:0.8b'))
+      .rejects.toThrow('changed during runtime verification');
+
+    const latest = JSON.parse(readFileSync(filePath, 'utf8'));
+    expect(latest.version).toBe(versionBeforeRuntimeCheck + 1);
+    expect(latest.rules.concurrentChange).toBe(true);
+    expect(latest.evaluationModelId).toBeNull();
+  });
+
+  it('rejects model activation if the registry changes while the local runtime is checked', async () => {
+    service.link('qwen3.5:0.8b');
+    const beforeRuntimeCheck = JSON.parse(readFileSync(filePath, 'utf8'));
+    beforeRuntimeCheck.models.find((model: any) => model.modelId === 'qwen3.5:0.8b').productionReady = true;
+    writeFileSync(filePath, JSON.stringify(beforeRuntimeCheck, null, 2));
+    const versionBeforeRuntimeCheck = beforeRuntimeCheck.version;
+    global.fetch = jest.fn().mockImplementation(async () => {
+      const concurrent = JSON.parse(readFileSync(filePath, 'utf8'));
+      concurrent.version += 1;
+      concurrent.rules.concurrentChange = true;
+      writeFileSync(filePath, JSON.stringify(concurrent, null, 2));
+      return new Response(JSON.stringify({ models: [{ name: 'qwen3.5:0.8b', digest: 'test' }] }), { status: 200 });
+    }) as any;
+
+    await expect(service.activate('qwen3.5:0.8b'))
+      .rejects.toThrow('changed during runtime verification');
+
+    const latest = JSON.parse(readFileSync(filePath, 'utf8'));
+    expect(latest.version).toBe(versionBeforeRuntimeCheck + 1);
+    expect(latest.rules.concurrentChange).toBe(true);
+    expect(latest.activeModelId).toBe('qwen3:1.7b');
+  });
+
   it('refuses activation when the local runtime is unavailable', async () => {
     service.link('qwen3.5:0.8b');
     global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as any;
     await expect(service.selectForEvaluation('qwen3.5:0.8b')).rejects.toThrow('Local Ollama is unavailable');
     expect(service.getActiveModelId()).toBe('qwen3:1.7b');
+  });
+
+  it('restores an audited model-link snapshot only when no newer version exists', () => {
+    const snapshot = service.snapshot();
+    const changed = service.link('qwen3.5:0.8b');
+    service.restoreSnapshot(snapshot, changed.version);
+    expect(service.snapshot()).toEqual(snapshot);
+
+    const concurrentSnapshot = service.snapshot();
+    const firstChange = service.link('qwen3.5:0.8b');
+    service.unlink('qwen3.5:0.8b');
+    expect(() => service.restoreSnapshot(concurrentSnapshot, firstChange.version))
+      .toThrow('changed concurrently');
   });
 });
