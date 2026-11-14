@@ -1,6 +1,7 @@
 import {
   ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 
@@ -13,6 +14,7 @@ import { FieldPolicyEvaluationService } from './field-policy-evaluation.service'
 import { FarmAccessService } from './farm-access.service';
 import type { FarmAccessContext } from './farm-access.service';
 import { PermissionService } from './permission.service';
+import { ModuleLifecycleService } from '../registry/module-lifecycle.service';
 import type {
   FieldPolicyEvaluation,
   FieldPolicyOperation,
@@ -102,6 +104,7 @@ export class AuthorizationService {
     private readonly fieldPolicyEvaluationService: FieldPolicyEvaluationService,
     private readonly permissionService: PermissionService,
     private readonly farmAccessService: FarmAccessService,
+    @Optional() private readonly moduleLifecycle?: ModuleLifecycleService,
   ) {}
 
   /**
@@ -141,6 +144,18 @@ export class AuthorizationService {
           scope: 'GOD_MODE',
         },
       };
+    }
+
+    // A disabled module blocks new mutations but preserves permission-checked
+    // access to existing records, activity and history for disputes/audit.
+    if (
+      this.moduleLifecycle &&
+      !this.moduleLifecycle.isOperational(request.module) &&
+      request.action !== AuthorizationAction.READ &&
+      request.action !== AuthorizationAction.READ_ACTIVITY &&
+      request.action !== AuthorizationAction.READ_HISTORY
+    ) {
+      return { allowed: false };
     }
 
     const permissions = await this.permissionService.findForAuthorization({ module: request.module, section: request.section, resource: request.resource, action: request.action, role: user.role, userId: user.id });

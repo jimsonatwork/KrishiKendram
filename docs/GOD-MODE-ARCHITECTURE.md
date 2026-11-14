@@ -177,3 +177,159 @@ God Mode is not COMPLETE until every planned category has a canonical owner; edi
 The first operational slice is now connected to God Mode through the authenticated `GET /api/v1/admin/god-mode/ai-control-plane` endpoint. The endpoint reuses `AiRegistryService` and is protected by the existing JWT guard plus the God identity assertion. It returns the canonical registry ID/status, shared capabilities, hydrated module contracts, provider/runtime/policy/evaluation inventory, registered file links and explicit safety posture. It does not return secrets and does not claim provider health from inventory metadata.
 
 The God Mode page now includes a read-only AI Control Plane section showing module contracts, provider/runtime inventory, central entrypoint links and safety policy. Editing is deliberately not enabled in this increment. The next slice must use the existing God Configuration Registry with snapshots, authorization, validation, audit and rollback instead of writing directly to files or creating a new configuration store.
+
+## Gate 1 platform lifecycle persistence and Admin parity - 2026-10-30 23:40:07 IST
+
+### Verified implementation slice
+- Canonical Registry remains the owner of module definitions and lifecycle state. Persisted lifecycle overrides use existing SystemSetting key registry.modules.lifecycle; valid known module states are restored at startup. No new database table or migration is introduced.
+- Lifecycle changes require an authenticated active platform administrator and a meaningful 8-500 character reason. State persistence and actor-attributed PLATFORM_MODULE_LIFECYCLE_UPDATED audit history are written in one Serializable database transaction. Each change carries a monotonically increasing version, previous-state snapshot metadata, actor, reason and timestamp.
+- Dependency safety: a module cannot be disabled while a non-disabled dependent module still requires it. Re-activation/deprecation requires operational dependencies. The platform root cannot be disabled or deprecated.
+- Disabled-module semantics: new mutations are denied at the canonical AuthorizationService gate; READ, READ_ACTIVITY and READ_HISTORY continue through ordinary permission checks. God Mode root identity retains the emergency governance path. This preserves existing records and dispute/audit access; no data is deleted.
+- Admin and Super Admin have access to the module control workspace. Admin can activate/disable; deprecation is restricted to Super Admin/God. The rest of the Super Admin-only platform navigation is not widened.
+- /app/modules now exposes lifecycle controls, dependency status, resources, reason capture and audit history using the backend control API; frontend does not implement a second lifecycle engine.
+- Focused tests: 3 suites / 54 tests passed, covering persistence/startup restore, transaction + audit, dependency guards, platform-root protection, disabled-module mutation/read semantics and Admin authorization boundaries.
+
+### Gate 1 remaining acceptance work
+- Production backend/frontend build evidence and complete backend regression after the current implementation.
+- Authenticated real-role browser/API acceptance for Admin, Super Admin and God; verify denied roles, inactive accounts, missing reasons, stale concurrent updates and lifecycle history.
+- Complete route/service inventory to ensure every module-owned mutation is gated; identify controllers that bypass AuthorizationService and close those gaps without blocking required history/dispute reads.
+- Registry completeness reconciliation: module definitions, resources, fields, capabilities, module dependencies, persisted permissions, missing/stale entries and Admin/Super Admin/God visibility.
+- Super Admin/God configuration parity, delegated-risk boundaries, approvals for high-risk changes, rollback-to-version flow, and rollback safety tests.
+- Feature-off semantics must preserve existing records, history, disputes, audit and required administrative recovery paths.
+- Gate 1 remains IN PROGRESS; do not start Gate 2 until all acceptance points are evidenced and the Gate 1 CBA promotion is complete.
+
+## Gate 1 rollback and role-acceptance increment - 2026-10-30 23:44:02 IST
+
+- Added rollback-to-version for module lifecycle history in both Super Admin control and God Mode. Rollback resolves the selected audit version's prior state and applies it as a new versioned, reason-required, actor-attributed transaction; it never rewrites or deletes prior audit history.
+- Admin can roll back to non-deprecated prior states. Restoring a DEPRECATED state is restricted to Super Admin/God. The module UI exposes rollback actions from lifecycle history and reuses the reason field.
+- Focused tests now pass: ModuleLifecycleService 15/15, AuthorizationService 35/35, SuperAdminControlController 6/6 = 56 tests across 3 suites.
+- Backend Nest build and final frontend build are currently being re-run after the rollback addition; results are pending. Full backend regression and browser/API role acceptance remain pending.
+- Gate 1 remains IN PROGRESS. Full route/service mutation enforcement inventory, Registry completeness/permission reconciliation, approval parity and complete real-role acceptance remain mandatory.
+
+## Gate 1 Registry permission reconciliation and live authorization evidence - 2026-10-31 00:09:06 IST
+
+### Registry contract and Admin control-plane increment
+- Added canonical platform moduleLifecycle resource with five centrally registered fields: module id, lifecycle state, reason, version and changed-at timestamp. READ and UPDATE are declared at GLOBAL scope.
+- Expanded user READ capability to GLOBAL + OWN so the persisted user READ OWN permission is now a valid declared capability and self-profile reads authorize correctly.
+- Permission administration is available to active Admin and Super Admin accounts; Admin navigation exposes Modules and Permissions only, without widening access to God Mode or the rest of the Super Admin-only settings.
+- Permission matrix now distinguishes Registry-declared active capabilities from stale/inactive persisted entries and shows assigned roles/direct grant counts for stale entries.
+- Added a reason-required, audited, Serializable reconciliation action. It creates only missing Registry-declared permission rows; it does not assign role grants, change user grants or delete stale entries. Admin can invoke it from the Permissions page.
+- Module lifecycle controls now also pass through AuthorizationService using the platform.moduleLifecycle READ/UPDATE capabilities, in addition to active-role checks. God Mode retains its separately guarded root route.
+- Rollback-before-version is exposed in lifecycle history; rollback creates a new audited version and does not rewrite previous audit entries.
+
+### Live Registry / database reconciliation (read-only verification)
+- 8 modules, 28 resources, 192 centrally registered fields.
+- 171 declared resource capabilities; 169 covered; 2 missing; 6 stale legacy permissions. Database currently has 175 resource permission rows and 304 role-permission grants.
+- The two missing declarations are reports.farmReport EXPORT at OWN and FARM scopes. They are not created automatically; an active Admin/Super Admin must invoke Safe reconciliation with a reason. No role grants are assigned by this action.
+- The six stale entries are legacy farms.farmRecord UPDATE/DELETE at GLOBAL, FARM and OWN scopes. Some carry old ADMIN, SUPER_ADMIN and FARMER role grants. They are preserved for manual review, but Registry-aware authorization rejects them because these operations are not declared capabilities. No records or grants were deleted.
+- Live authorization smoke checks: farmer READ OWN user profile = allowed; active Admin READ platform.moduleLifecycle = allowed; farmer DELETE stale farmRecord = denied.
+- No permission rows or role grants were changed during the live reconciliation inspection.
+
+### Verification
+- Full backend regression: 74 suites / 731 tests passed.
+- Backend production build: exit 0.
+- Frontend TypeScript/Vite production build: exit 0; main bundle 524.01 kB (162.23 kB gzip), existing non-fatal >500 kB chunk warning.
+- Focused Admin browser workflow: 1/1 passed, covering Admin module disable, lifecycle history, rollback, Admin Permissions route and safe missing-permission reconciliation UI.
+- Full browser regression: 28 tests running at checkpoint time; final result to be appended after completion.
+- git diff --check passed.
+
+### Gate 1 remaining acceptance work
+- Complete full 28-test browser regression and record final result.
+- Execute safe Registry permission reconciliation through the Admin UI with an authorized actor and reason, then verify live coverage is 171/171 while preserving the six stale entries and keeping role grants unchanged. This is intentionally an Admin-controlled data action and has not been executed by development tooling.
+- Finish route/service mutation enforcement inventory for module-owned paths not currently routed through AuthorizationService; preserve READ/history/dispute and emergency governance paths.
+- Complete role/capability/field/scope reconciliation, Admin/Super Admin/God delegated-setting parity, high-risk approval workflow and authenticated real-role acceptance.
+- Gate 1 remains IN PROGRESS. Do not start Gate 2 until all acceptance points are evidenced and Gate 1 CBA promotion is complete.
+
+### Gate 1 governance hardening — 2026-10-31
+- Super Admin role-permission changes require a meaningful 8-500 character reason and execute permission-row reconciliation, role-grant changes and audit creation in one database transaction.
+- Only Registry-declared capabilities can be newly assigned through the Super Admin permission editor. Stale legacy grants are preserved and reported; they are not silently deleted or reactivated.
+- Super Admin role authority is root-protected from Super Admin self-modification; God Mode root remains the only authority able to alter that role.
+- God Mode role-permission and capability-policy mutations validate the requested role, module/resource/action/scope and boolean state against the canonical Registry, require a reason, and write the audit event in the same transaction.
+- Focused regression: Super Admin and God Mode controller specs, 2 suites / 13 tests passed. Full backend regression: 74 suites / 735 tests passed. Frontend production build completed; full 28-test Playwright regression remains in progress at checkpoint.
+- This governance hardening does not authorize real payment movement, direct database writes, deletion of stale permission evidence, or bypass of existing module lifecycle controls.
+
+## Gate 1 — God Mode validation-policy governance closure increment (2026-10-31 08:29:49 IST)
+- God Mode validation-policy changes now require a meaningful 8–500 character reason at the controller boundary and service boundary.
+- Validation policy persistence and actor-attributed audit creation now execute in one Serializable database transaction. The active Registry validation policy is refreshed only after the transaction commits; audit failure prevents the refresh and rolls back the setting write.
+- Focused God Mode controller/service regression: 2 suites / 9 tests passed. Full backend build is running for this increment; do not claim Gate 1 complete from this slice.
+- Static mutation-route inventory: 19 controllers expose 137 POST/PATCH/PUT/DELETE routes; each controller has at least one auth/authorization marker. This is a controller-level inventory only, not proof that every route is correctly authorized; method-level review and authenticated real-role acceptance remain due.
+
+## Module completion estimate — 2026-10-31
+Percentages below are engineering-progress estimates, not release-completion claims. They reflect implemented workflow breadth against each module's documented target; the strict Definition of Done still requires authenticated real-role acceptance, cross-module behavior, security checks and CBA promotion.
+
+| Module | Estimated progress | Status / next gate |
+|---|---:|---|
+| Platform foundation | 65% | Gate 1 lifecycle, config and operational acceptance |
+| Identity / Authentication / Sessions | 50% | Real-role session, refresh, recovery and security acceptance |
+| Users / Organizations / Profiles | 40% | Organization/profile lifecycle, consent and field-policy acceptance |
+| Roles / Permissions / Authorization | 70% | Full role/scope matrix and method-level mutation acceptance |
+| Central Registry / Field Policy | 65% | Complete resource/field/capability inventory and reconciliation |
+| Admin / Super Admin / God Mode | 50% | Delegated-setting parity, approval gates and rollback acceptance |
+| Audit / History / Provenance | 45% | Unified event/timeline, evidence, retention and correction trails |
+| Farms | 75% | Final real-role and lifecycle edge-case acceptance |
+| Farm Assets / Equipment / Resources | 70% | Real-role lifecycle and lineage edge cases |
+| Farm Records | 40% | Append-only semantics, atomicity and history acceptance |
+| Crops / Crop Lifecycle | 60% | Parent/ownership and stage/season acceptance |
+| AI Intake / Guided Capture | 40% | Multilingual original/English storage, confidence and resumable voice E2E |
+| Livestock / Veterinary | 55% | Complete health/production and reminder workflows |
+| Inventory | 40% | Lots, movements, reservations, returns and valuation |
+| Finance / Accounting | 45% | Accounting/reconciliation; live money movement remains gated |
+| Marketplace | 65% | Typed workflows, trust/disputes and authenticated role acceptance |
+| Shop | 75% | Shopper discovery slice promoted; complete order/request acceptance remains |
+| Context / Eligibility | 35% | Policies for all offering types and typed handoff |
+| Notifications / Alerts | 55% | Event coverage, permission matrix and adapter acceptance |
+| Reports / Analytics | 60% | Role/farm/date scope, export UX and performance acceptance |
+| Search / Discovery | 20% | Shared indexed search and relevance |
+| Documents / Photos / Video / Media | 30% | Durable safe storage, scanning, signed access and retention |
+| Messaging / Collaboration | 45% | Delivery/read, abuse, attachment and notification integration |
+| AI Platform / Agent Runtime | 35% | Local inference, safe tools, cancellation and evaluation |
+| Security / Privacy / Consent | 40% | Threat model, dependency remediation and access review |
+| External Integrations / Events | 15% | Versioned contracts, idempotency, retries and observability |
+| Additional Agri Domains | 0% | Deferred until core contracts stabilize |
+| Knowledge / Education | 0% | Deferred later breadth |
+| Production / Operations | 25% | Restore drills, monitored deployment, runbooks and release controls |
+
+**Portfolio estimate:** 45% average across 29 inventory entries; 56% average across the first 17 core platform/domain entries (rounded). **Strictly COMPLETE modules: 0/29** under the roadmap's full Definition of Done; several modules have promoted or tested functional slices, but still have explicit release/real-role gates. These percentages are directional planning estimates, not test coverage or a substitute for module acceptance evidence.
+
+## Gate 1 governance hardening — 2026-10-31 08:47 IST
+
+- God Configuration updates and rollbacks require an 8–500 character reason at the controller and service boundaries.
+- God Configuration lookup, pre-change/pre-rollback snapshot, versioned mutation and actor-attributed audit event execute in one Serializable transaction. Audit failure rolls back the state change and snapshot; prior audit history is immutable.
+- Admin access-matrix visibility updates require an 8–500 character reason and persist the SystemSetting plus actor/IP/user-agent audit event in one Serializable transaction.
+- God validation-policy persistence uses the real Prisma $transaction API; the test mock now targets that exact API.
+- Focused regression after this increment: God Configuration and Permission Admin, 2 suites / 12 tests passed.
+- Full backend regression, production builds, complete 137-route method-level authorization review, Admin UI Registry reconciliation and authenticated real-role acceptance remain release gates. Do not infer completion from controller-level JWT guards alone.
+- No direct database writes, permission grants, live toggles, schema migrations or Docker volume operations were performed.
+
+## High-risk credential and AI model registry audit integrity — 2026-10-31
+
+- Database credential rotation now requires an 8–500 character reason at the God Mode controller and service boundaries. The service captures the pre-change .env and process environment before altering the database role. If runtime configuration or the audit event fails, it restores the prior database password, .env, and process variables; if compensation fails, it returns a fail-closed service-unavailable error instructing operators not to restart until credentials are reconciled.
+- AI model link/unlink/evaluation/activation changes require an 8–500 character reason collected in the God Mode UI and validated by the API, and snapshot the canonical model-link registry before mutation. If the actor-attributed audit event fails, the prior registry document is restored only when the current version still matches the just-written version. A concurrent newer change prevents automatic rollback and returns a service-unavailable error rather than overwriting it.
+- Focused governance regression for Database Credential, AI Model Link, God Configuration and Permission Admin: 5 suites / 26 tests passed.
+- TypeScript AST inventory enumerated 137 POST/PATCH/PUT/DELETE handlers across 19 controllers. Public exceptions are explicitly classified: throttled registration/login/refresh; session-keyed Marketplace visitor view; and three HMAC-SHA256-signed sandbox payment/refund/chargeback webhooks. Logout and other protected routes use JWT guards. This is a route inventory; service-level authorization and real-role acceptance remain release gates.
+
+## Approval-required God Configuration fail-closed boundary — 31 October 2026
+
+God Configuration entries with approvalRequired=true now reject direct update and direct rollback before snapshot/write/audit mutation. The current schema has no dedicated governance-approval record/workflow; therefore the API fails closed rather than treating a God identity or a free-text reason as approval. The structured approval-request/independent-approver workflow remains a Gate 1 due item and requires a schema-backed, audited implementation plus authenticated real-role acceptance.
+
+## Final verification checkpoint — 31 October 2026
+
+- Full backend regression after approvalRequired fail-closed checks: 77 suites / 755 tests passed.
+- Backend Nest production build: exit 0.
+- Frontend TypeScript/Vite production build: exit 0; main bundle 524.02 kB (162.23 kB gzip), existing non-fatal chunk-size advisory.
+- Full Playwright browser regression after God Mode reason UI change: 28/28 passed in 4.5 minutes with one worker. Two earlier failures under parallel test/build load were rerun serially and passed; the serial full run is the accepted result.
+- Prisma migrate status: 59 migrations found; database schema up to date. No migration was applied.
+- git diff --check: passed.
+- Worktree remains intentionally uncommitted and unstaged. CBA C → B → A has not been run because Gate 1 acceptance remains open.
+- Strict module completion remains 0/29 until each module satisfies its full Definition of Done; engineering estimates remain 45% portfolio / 56% for the first 17 core entries.
+- Remaining Gate 1 blockers: complete service-level review/negative tests for the 137 route handlers; Admin UI Registry reconciliation with an authorized actor; schema-backed independent approval workflow (approvalRequired direct changes now fail closed); Admin/Super Admin/God setting parity and real-role acceptance.
+
+## Gate 1 — typed God Configuration mutation policy and approval revalidation — 2026-11-15 01:32 IST
+
+- Added a typed stable-ID policy registry for all 28 God Configuration definitions, including value type, risk level, editability, approval requirement, snapshot policy, allowed field keys and value validator.
+- Generic mutation is fail-closed. Unknown stable IDs, IDs outside the explicit allowlist, missing field contracts, unsupported keys, invalid values and policy/database flag mismatches are rejected before mutation. The current allowlist is intentionally empty; no setting is enabled until its field schema and actual runtime consumer are reviewed.
+- Startup reconciliation now derives editability, risk, approval and snapshot flags from the typed policy rather than trusting stale database metadata.
+- Approval requests and approval decisions revalidate the typed policy and proposed value. Approval application also rechecks the configuration stable ID, independent approver, requester authority, lifecycle and current version before the atomic snapshot/configuration/approval/audit transaction.
+- Regression: 5 suites / 43 tests passed across God Configuration service, independent approvals, Super Admin approval endpoints, God Mode controller and database credential governance.
+- Backend Nest build passed. Prisma validate and client generation passed. Frontend TypeScript/Vite build passed; main bundle 524.91 kB (162.46 kB gzip), with the existing non-fatal chunk-size advisory. Approval queue Playwright: 2/2 passed.
+- This closes the typed-policy framework implementation increment only. All settings remain metadata-only because the allowlist is empty. No shared database migration was applied. Authenticated DB-backed role acceptance, a real setting contract/runtime consumer, full Gate 1 route audit and module-level acceptance remain open.

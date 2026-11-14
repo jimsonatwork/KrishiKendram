@@ -20,6 +20,7 @@ describe('MarketplaceService', () => {
     marketplaceOrder: { create: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     marketplacePayment: { create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
     marketplacePaymentEvent: { findUnique: jest.fn(), create: jest.fn() },
+    marketplaceChargeback: { findUnique: jest.fn(), findFirst: jest.fn() },
     marketplaceLedgerEntry: { create: jest.fn() },
     marketplaceReview: { findUnique: jest.fn(), findMany: jest.fn() },
     marketplaceRestriction: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -61,14 +62,19 @@ describe('MarketplaceService', () => {
     txQueryRawUnsafe = jest.fn().mockResolvedValue([]);
     prisma.$transaction.mockImplementation((cb: any) => cb({
       marketplaceListing: { create: jest.fn().mockResolvedValue({ id: 'listing-1', status: 'DRAFT' }), update: jest.fn().mockResolvedValue({ id: 'listing-1' }), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      marketplaceOrder: { create: jest.fn().mockResolvedValue({ id: 'order-1', status: 'PENDING' }), findUnique: jest.fn(), update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }) },
+      marketplaceOrder: { create: jest.fn().mockResolvedValue({ id: 'order-1', status: 'PENDING' }), findUnique: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }) },
       marketplaceBookingRequest: { create: txBookingRequestCreate, findUnique: txBookingRequestFindUnique, findFirst: txBookingRequestFindFirst, update: txBookingRequestUpdate },
       marketplaceListingQuestion: { create: jest.fn().mockImplementation(({ data }: any) => ({ id: 'question-1', ...data, createdAt: new Date() })), findUnique: jest.fn().mockResolvedValue({ id: 'question-1', status: 'ANSWERED', answeredAt: new Date() }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       $queryRawUnsafe: txQueryRawUnsafe,
-      marketplacePayment: { create: jest.fn().mockImplementation(({ data }: any) => ({ id: 'payment-1', ...data, createdAt: new Date() })), update: jest.fn().mockImplementation(({ where, data }: any) => ({ id: where.id, orderId: 'order-1', provider: 'sandbox', amount: '123.45', currency: 'INR', ...data })) },
+      marketplacePayment: {
+        create: jest.fn().mockImplementation(({ data }: any) => ({ id: 'payment-1', ...data, createdAt: new Date() })),
+        update: jest.fn().mockImplementation(({ where, data }: any) => ({ id: where.id, orderId: 'order-1', provider: 'sandbox', amount: '123.45', currency: 'INR', ...data })),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue({ id: 'payment-1', status: 'CAPTURED' }),
+      },
       marketplacePaymentEvent: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'payment-event-1' }) },
       marketplaceLedgerEntry: { create: txLedgerEntryCreate },
-    marketplaceReview: { create: jest.fn().mockResolvedValue({ id: 'review-1', status: 'PENDING' }), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn().mockResolvedValue({ id: 'review-1', status: 'PUBLISHED' }) },
+    marketplaceReview: { create: jest.fn().mockResolvedValue({ id: 'review-1', status: 'PENDING' }), findMany: jest.fn(), findUnique: jest.fn().mockResolvedValue({ id: 'review-1', status: 'PUBLISHED' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }), update: jest.fn().mockResolvedValue({ id: 'review-1', status: 'PUBLISHED' }) },
       marketplaceTrustCase: { create: jest.fn().mockResolvedValue({ id: 'case-1', status: 'OPEN', category: 'NON_DELIVERY', orderId: 'order-1', listingId: null }), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn().mockResolvedValue({ id: 'case-1', status: 'RESOLVED' }) },
       marketplaceFeatureFlag: { upsert: jest.fn().mockImplementation(({ where, create, update }: any) => ({ ...create, ...update, key: where.key })) },
       marketplaceRestriction: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'restriction-1' }), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
@@ -651,6 +657,48 @@ describe('MarketplaceService', () => {
     }
   });
 
+  it('rejects a stale concurrent sandbox payment event before recording its ledger or audit', async () => {
+    const priorMode = process.env.KK_MARKETPLACE_PAYMENT_MODE;
+    const priorSecret = process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET;
+    const secret = 'test-sandbox-secret-at-least-32-characters';
+    process.env.KK_MARKETPLACE_PAYMENT_MODE = 'sandbox';
+    process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET = secret;
+    prisma.marketplaceFeatureFlag.findUnique.mockImplementation(({ where }: any) => where.key === 'marketplace.payment_sandbox' ? { key: where.key, enabled: true } : null);
+    const event = { eventId: 'evt-auth-12345678', providerPaymentId: 'sandbox_payment123', status: 'AUTHORIZED' as const, amount: '123.45', currency: 'INR' };
+    const rawBody = Buffer.from(JSON.stringify(event));
+    const signature = 'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex');
+    prisma.marketplacePayment.findFirst.mockResolvedValue({
+      id: 'payment-1',
+      orderId: 'order-1',
+      provider: 'sandbox',
+      providerPaymentId: event.providerPaymentId,
+      amount: '123.45',
+      currency: 'INR',
+      status: 'CREATED',
+    });
+    prisma.$transaction.mockImplementationOnce((cb: any) =>
+      cb({
+        marketplacePayment: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        },
+        marketplacePaymentEvent: {
+          findUnique: jest.fn().mockResolvedValue(null),
+        },
+      }),
+    );
+
+    try {
+      await expect(
+        service.handleSandboxPaymentWebhook(rawBody, signature, event),
+      ).rejects.toThrow('state changed before this event could be committed');
+      expect(audit.createInTransaction).not.toHaveBeenCalled();
+      expect(txLedgerEntryCreate).not.toHaveBeenCalled();
+    } finally {
+      if (priorMode === undefined) delete process.env.KK_MARKETPLACE_PAYMENT_MODE; else process.env.KK_MARKETPLACE_PAYMENT_MODE = priorMode;
+      if (priorSecret === undefined) delete process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET; else process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET = priorSecret;
+    }
+  });
+
   it('rejects media uploads whose file signature does not match the declared image type', async () => {
     const tempDir = join(process.cwd(), 'uploads', '.marketplace-tmp');
     mkdirSync(tempDir, { recursive: true });
@@ -690,12 +738,38 @@ describe('MarketplaceService', () => {
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'CONFIRM_DELIVERY' }));
   });
 
+  it('prevents stale delivery tracking updates from overwriting a buyer confirmation', async () => {
+    prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACCEPTED', deliveryStatus: 'IN_TRANSIT' });
+    const claim = jest.fn().mockResolvedValue({ count: 0 });
+    const reload = jest.fn();
+    prisma.$transaction.mockImplementationOnce((cb: any) => cb({ marketplaceOrder: { updateMany: claim, findUnique: reload } }));
+    await expect(service.updateDelivery('seller-1', UserRole.FARMER, 'order-1', { status: 'RETURNED' })).rejects.toThrow('Delivery state changed');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('prevents duplicate buyer delivery confirmation after a competing state change', async () => {
+    prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACCEPTED', deliveryStatus: 'IN_TRANSIT' });
+    const claim = jest.fn().mockResolvedValue({ count: 0 });
+    const reload = jest.fn();
+    prisma.$transaction.mockImplementationOnce((cb: any) => cb({ marketplaceOrder: { updateMany: claim, findUnique: reload } }));
+    await expect(service.confirmDelivery('buyer-1', UserRole.FARMER, 'order-1')).rejects.toThrow('Delivery state changed');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it('lets the buyer counter a seller revision and records the negotiation audit', async () => {
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', listingId: 'listing-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PRICE_CONFIRMATION_REQUIRED', quantity: 2, unitPrice: 15, offerPrice: 12, agreedUnitPrice: 14, currency: 'INR', note: null });
     await expect(service.counterOffer('buyer-1', UserRole.FARMER, 'order-1', { counterOfferPrice: 13, note: 'Please meet halfway' })).resolves.toMatchObject({ id: 'order-1' });
     expect(prisma.$transaction).toHaveBeenCalled();
     expect(registry.validateResourceField).toHaveBeenCalledWith('marketplaceOrder', 'offerPrice', 13);
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'COUNTER_OFFER', metadata: expect.objectContaining({ counterOfferPrice: 13 }) }));
+  });
+
+  it('prevents a stale counter-offer from overwriting a competing negotiation decision', async () => {
+    prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', listingId: 'listing-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PRICE_CONFIRMATION_REQUIRED', quantity: 1, unitPrice: 15, currency: 'INR' });
+    const claim = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.$transaction.mockImplementationOnce((cb: any) => cb({ marketplaceOrder: { updateMany: claim } }));
+    await expect(service.counterOffer('buyer-1', UserRole.BUYER, 'order-1', { counterOfferPrice: 13 })).rejects.toThrow('negotiation state changed');
+    expect(claim).toHaveBeenCalled();
   });
 
   it('does not allow a non-buyer to submit a counter-offer', async () => {
@@ -706,24 +780,45 @@ describe('MarketplaceService', () => {
   it('requires buyer confirmation when seller changes the quoted price', async () => {
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', listingId: 'listing-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PENDING', quantity: 2, unitPrice: 15, offerPrice: 12, currency: 'INR' });
     const orderUpdate = jest.fn().mockResolvedValue({ id: 'order-1', status: 'PRICE_CONFIRMATION_REQUIRED' });
+    const orderClaim = jest.fn().mockResolvedValue({ count: 1 });
     prisma.$transaction.mockImplementationOnce((cb: any) => cb({
-      marketplaceListing: {}, marketplaceOrder: { update: orderUpdate }, marketplaceBookingRequest: { findUnique: jest.fn().mockResolvedValue(null) }, marketplaceCommercePolicy: { findUnique: jest.fn().mockResolvedValue(null) },
+      marketplaceListing: {}, marketplaceOrder: { updateMany: orderClaim, findUnique: jest.fn().mockResolvedValue({ id: 'order-1', status: 'PRICE_CONFIRMATION_REQUIRED' }), update: orderUpdate }, marketplaceBookingRequest: { findUnique: jest.fn().mockResolvedValue(null) }, marketplaceCommercePolicy: { findUnique: jest.fn().mockResolvedValue(null) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-1' }), createMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue({ id: 'notification-1' }) },
     }));
     const result = await service.acceptOrder('seller-1', UserRole.FARMER, 'order-1', { agreedUnitPrice: 14 });
     expect(result.status).toBe('PRICE_CONFIRMATION_REQUIRED');
-    expect(orderUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'PRICE_CONFIRMATION_REQUIRED', agreedUnitPrice: 14, buyerTotal: '28.00' }) }));
+    expect(orderClaim).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'order-1', status: 'PENDING', sellerId: 'seller-1' }), data: expect.objectContaining({ status: 'PRICE_CONFIRMATION_REQUIRED', agreedUnitPrice: 14 }) }));
+    expect(orderUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ buyerTotal: '28.00' }) }));
   });
 
   it('allows only the buyer to confirm a revised price', async () => {
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PRICE_CONFIRMATION_REQUIRED' });
     prisma.$transaction.mockImplementationOnce((cb: any) => cb({
-      marketplaceOrder: { update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }) },
+      marketplaceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }), update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'ACCEPTED' }) },
       marketplaceBookingRequest: { findUnique: jest.fn().mockResolvedValue(null) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-1' }), createMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue({ id: 'notification-1' }) },
     }));
     await expect(service.confirmOrderPrice('seller-1', UserRole.FARMER, 'order-1')).rejects.toThrow('Marketplace order not found.');
     await expect(service.confirmOrderPrice('buyer-1', UserRole.FARMER, 'order-1')).resolves.toEqual({ id: 'order-1', status: 'ACCEPTED' });
+  });
+
+  it('prevents duplicate order completion when the conditional state claim loses a race', async () => {
+    prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', listingId: 'listing-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACCEPTED', quantity: 2, unitPrice: 10 });
+    const orderClaim = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.$transaction.mockImplementationOnce((cb: any) => cb({
+      marketplaceOrder: { updateMany: orderClaim },
+    }));
+    await expect(service.completeOrder('seller-1', UserRole.FARMER, 'order-1', {})).rejects.toThrow('state changed');
+    expect(orderClaim).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'order-1', status: 'ACCEPTED', sellerId: 'seller-1' }) }));
+    expect(inventory.decrementForMarketplaceSale).not.toHaveBeenCalled();
+  });
+
+  it('prevents a stale buyer price confirmation after another actor changes the order', async () => {
+    prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'PRICE_CONFIRMATION_REQUIRED' });
+    const claim = jest.fn().mockResolvedValue({ count: 0 });
+    prisma.$transaction.mockImplementationOnce((cb: any) => cb({ marketplaceOrder: { updateMany: claim } }));
+    await expect(service.confirmOrderPrice('buyer-1', UserRole.BUYER, 'order-1')).rejects.toThrow('price state changed');
+    expect(claim).toHaveBeenCalled();
   });
 
   it('reduces available quantity and marks a listing SOLD when the completed order exhausts stock', async () => {
@@ -734,7 +829,7 @@ describe('MarketplaceService', () => {
     prisma.$transaction.mockImplementationOnce((cb: any) => cb({
       marketplaceListing: { findUnique: listingFindUnique, updateMany: listingUpdateMany, update: listingUpdate },
       marketplaceBookingRequest: { findUnique: jest.fn().mockResolvedValue(null) },
-      marketplaceOrder: { update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'COMPLETED' }) },
+      marketplaceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ id: 'order-1', status: 'COMPLETED' }), update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'COMPLETED' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-1' }), createMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue({ id: 'notification-1' }) },
     }));
     await service.completeOrder('seller-1', UserRole.FARMER, 'order-1', {});
@@ -749,7 +844,7 @@ describe('MarketplaceService', () => {
     const tx = {
       marketplaceBookingRequest: { findUnique: jest.fn().mockResolvedValue(null) },
       marketplaceListing: { findUnique: listingFindUnique, updateMany: listingUpdateMany, update: jest.fn().mockResolvedValue({ id: 'listing-inventory-1', status: 'SOLD' }) },
-      marketplaceOrder: { update: jest.fn().mockResolvedValue({ id: 'order-inventory-1', status: 'COMPLETED' }) },
+      marketplaceOrder: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ id: 'order-inventory-1', status: 'COMPLETED' }), update: jest.fn().mockResolvedValue({ id: 'order-inventory-1', status: 'COMPLETED' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notification-1' }), createMany: jest.fn().mockResolvedValue({ count: 1 }), findFirst: jest.fn().mockResolvedValue({ id: 'notification-1' }) },
     };
     prisma.$transaction.mockImplementationOnce((cb: any) => cb(tx));
@@ -761,15 +856,63 @@ describe('MarketplaceService', () => {
     expect(listingUpdateMany).toHaveBeenCalledWith({ where: { id: 'listing-inventory-1', status: 'PUBLISHED', deletedAt: null, quantity: { gte: 3 } }, data: { quantity: { decrement: 3 } } });
   });
 
+  it('authorizes Marketplace order mutations before payload validation or protected order/listing reads', async () => {
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.quoteOrder('buyer-1', UserRole.BUYER, 'listing-1', { quantity: 0 } as any)).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.createOrder('buyer-1', UserRole.BUYER, 'listing-1', { quantity: 0 } as any)).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.updateDelivery('seller-1', UserRole.MERCHANT, 'order-1', {} as any)).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.confirmDelivery('buyer-1', UserRole.BUYER, 'order-1')).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.counterOffer('buyer-1', UserRole.BUYER, 'order-1', {} as any)).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.confirmOrderPrice('buyer-1', UserRole.BUYER, 'order-1')).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.acceptOrder('seller-1', UserRole.MERCHANT, 'order-1', {})).rejects.toThrow('denied');
+    expect(prisma.marketplaceListing.findFirst).not.toHaveBeenCalled();
+    expect(prisma.marketplaceOrder.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('authorizes sandbox payment, refund and chargeback writes before protected reads', async () => {
+    prisma.marketplaceFeatureFlag.findUnique.mockResolvedValue({ enabled: true });
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.createSandboxPaymentIntent('buyer-1', UserRole.BUYER, 'order-1', 'payment-key-001')).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.createSandboxRefundRequest('buyer-1', UserRole.BUYER, 'order-1', { idempotencyKey: 'refund-key-001', amount: '10.00', reason: 'Duplicate order payment' })).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.createSandboxChargeback('buyer-1', UserRole.BUYER, 'order-1', { idempotencyKey: 'chargeback-key-001', amount: '10.00', reason: 'Goods not received' })).rejects.toThrow('denied');
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.submitSandboxChargebackEvidence('seller-1', UserRole.MERCHANT, 'chargeback-1', ['https://example.test/evidence'])).rejects.toThrow('denied');
+    expect(prisma.marketplaceOrder.findUnique).not.toHaveBeenCalled();
+    expect(prisma.marketplaceChargeback.findUnique).not.toHaveBeenCalled();
+  });
+
   it('submits reviews only for completed orders and keeps them pending moderation', async () => {
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'COMPLETED' });
+    registry.validateResourceField.mockReturnValue({ valid: true, value: 5, errors: [] });
     const result = await service.createReview('buyer-1', UserRole.FARMER, 'order-1', { rating: 5, comment: 'Good transaction' });
     expect(result).toEqual({ id: 'review-1', status: 'PENDING' });
-    expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({ resource: 'marketplaceOrder', action: 'READ' }));
+    expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({ resource: 'marketplaceReview', action: 'CREATE' }));
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'CREATE_REVIEW', resourceType: 'marketplaceReview' }));
   });
 
+  it('authorizes review submission before validating or reading an order', async () => {
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.createReview('buyer-1', UserRole.FARMER, 'order-1', { rating: 5 })).rejects.toThrow('denied');
+    expect(registry.validateResourceField).not.toHaveBeenCalled();
+    expect(prisma.marketplaceOrder.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('authorizes moderation before reading a review', async () => {
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.moderateReview('admin-1', UserRole.ADMIN, 'review-1', { status: 'PUBLISHED' })).rejects.toThrow('denied');
+    expect(prisma.marketplaceReview.findUnique).not.toHaveBeenCalled();
+  });
+
   it('rejects reviews from non-participants and incomplete orders', async () => {
+    registry.validateResourceField.mockReturnValue({ valid: true, value: 4, errors: [] });
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACCEPTED' });
     await expect(service.createReview('buyer-1', UserRole.FARMER, 'order-1', { rating: 4 })).rejects.toThrow('completed transactions');
     prisma.marketplaceOrder.findUnique.mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'COMPLETED' });
@@ -782,9 +925,33 @@ describe('MarketplaceService', () => {
 
   it('moderates reviews with audit and refuses ordinary farmers', async () => {
     prisma.marketplaceReview.findUnique.mockResolvedValue({ id: 'review-1', status: 'PENDING' });
+    authorization.assertCan.mockRejectedValueOnce(new Error('requires Admin'));
     await expect(service.moderateReview('farmer-1', UserRole.FARMER, 'review-1', { status: 'PUBLISHED' })).rejects.toThrow('requires Admin');
+    registry.validateResourceField.mockReturnValue({ valid: true, value: 'PUBLISHED', errors: [] });
     await expect(service.moderateReview('admin-1', UserRole.ADMIN, 'review-1', { status: 'PUBLISHED' })).resolves.toEqual({ id: 'review-1', status: 'PUBLISHED' });
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'MODERATE_REVIEW', resourceType: 'marketplaceReview' }));
+  });
+
+  it('rejects a stale concurrent Marketplace review moderation decision', async () => {
+    prisma.marketplaceReview.findUnique.mockResolvedValueOnce({
+      id: 'review-1',
+      status: 'PENDING',
+    });
+    prisma.$transaction.mockImplementationOnce((cb: any) =>
+      cb({
+        marketplaceReview: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          findUnique: jest.fn(),
+        },
+      }),
+    );
+
+    await expect(
+      service.moderateReview('admin-1', UserRole.ADMIN, 'review-1', {
+        status: 'PUBLISHED',
+      }),
+    ).rejects.toThrow('state changed before moderation');
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported marketplace resource types', async () => {
@@ -819,23 +986,39 @@ describe('MarketplaceService', () => {
 
   it('allows a permanent Marketplace-wide restriction after a reviewed trust decision', async () => {
     prisma.marketplaceTrustCase.findUnique.mockResolvedValue({ id: 'case-1', type: 'REPORT', targetUserId: 'seller-1', evidenceUrls: [], status: 'OPEN' });
-    const caseUpdate = jest.fn().mockResolvedValue({ id: 'case-1', status: 'RESOLVED' });
+    const caseUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const caseFindUnique = jest.fn().mockResolvedValue({ id: 'case-1', status: 'RESOLVED' });
     const restrictionCreate = jest.fn().mockResolvedValue({ id: 'restriction-1', scope: 'MARKETPLACE_ALL', status: 'ACTIVE', expiresAt: null });
     prisma.$transaction.mockImplementationOnce((callback: any) => callback({
-      marketplaceTrustCase: { update: caseUpdate },
+      marketplaceTrustCase: { updateMany: caseUpdateMany, findUnique: caseFindUnique },
       marketplaceRestriction: { create: restrictionCreate },
     }));
-    const result = await service.resolveTrustCase('admin-1', UserRole.ADMIN, 'case-1', {
+    const result = await service.resolveTrustCase('god-1', UserRole.FARMER, 'case-1', {
       status: 'RESOLVED',
       resolution: 'Reviewed evidence supports a Marketplace-wide restriction.',
       restrictionUserId: 'seller-1',
       restrictionScope: 'MARKETPLACE_ALL',
-    } as any);
+    } as any, 'SYSTEM_GOD');
+    expect(caseUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'case-1', status: { in: ['OPEN', 'UNDER_REVIEW'] } } }));
     expect(result.restriction).toEqual(expect.objectContaining({ id: 'restriction-1', expiresAt: null }));
     expect(restrictionCreate).toHaveBeenCalledWith({ data: expect.objectContaining({
       userId: 'seller-1', scope: 'MARKETPLACE_ALL', status: 'ACTIVE', sourceCaseId: 'case-1',
     }) });
     expect(restrictionCreate.mock.calls[0][0].data).not.toHaveProperty('expiresAt');
+  });
+
+  it('allows canonical God authority to revoke an active Marketplace restriction with an atomic audit', async () => {
+    const restrictionFindUnique = jest.fn()
+      .mockResolvedValueOnce({ id: 'restriction-1', status: 'ACTIVE', scope: 'ORDER_CREATE', reason: 'Reviewed abuse evidence' })
+      .mockResolvedValueOnce({ id: 'restriction-1', status: 'REVOKED', scope: 'ORDER_CREATE' });
+    const restrictionUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.$transaction.mockImplementationOnce((callback: any) => callback({
+      marketplaceRestriction: { findUnique: restrictionFindUnique, updateMany: restrictionUpdateMany },
+    }));
+    const result = await service.revokeRestriction('god-1', UserRole.FARMER, 'restriction-1', 'Review completed; restriction no longer required', 'SYSTEM_GOD');
+    expect(result).toMatchObject({ id: 'restriction-1', status: 'REVOKED' });
+    expect(restrictionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'restriction-1', status: 'ACTIVE' } }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'REVOKE_MARKETPLACE_RESTRICTION' }));
   });
 
   it('requires expiry for cautions and narrower Marketplace restrictions', async () => {
@@ -853,14 +1036,33 @@ describe('MarketplaceService', () => {
     await expect(service.updateFeatureFlag('admin-1', UserRole.ADMIN, 'marketplace.payments', { enabled: true, reason: 'Provider review complete' } as any)).rejects.toThrow('Critical Marketplace features require Super Admin');
   });
 
+  it('allows canonical God authority to change a critical Marketplace feature with an audited reason', async () => {
+    const saved = await service.updateFeatureFlag('god-1', UserRole.FARMER, 'marketplace.payments', {
+      enabled: true,
+      reason: 'God Mode approved the isolated sandbox payment capability after provider review',
+    } as any, 'SYSTEM_GOD');
+    expect(saved).toEqual(expect.objectContaining({ key: 'marketplace.payments', enabled: true }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'TOGGLE_MARKETPLACE_FEATURE',
+      resourceId: 'marketplace.payments',
+    }));
+  });
+
   it('prevents disabling listings while dependent order workflow is enabled', async () => {
     await expect(service.updateFeatureFlag('admin-1', UserRole.ADMIN, 'marketplace.listings', { enabled: false, reason: 'Maintenance' } as any)).rejects.toThrow('Disable dependent feature first');
   });
 
   it('allows a published-review recipient to post an audited response', async () => {
     prisma.marketplaceReview.findUnique.mockResolvedValue({ id: 'review-1', revieweeId: 'seller-1', reviewerId: 'buyer-1', status: 'PUBLISHED' });
+    registry.validateResourceField.mockReturnValue({ valid: true, value: 'Thank you for the feedback.', errors: [] });
     await service.respondToReview('seller-1', UserRole.FARMER, 'review-1', { response: 'Thank you for the feedback.' } as any);
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'RESPOND_REVIEW', resourceType: 'marketplaceReview' }));
+  });
+
+  it('authorizes seller review responses before reading the review', async () => {
+    authorization.assertCan.mockRejectedValueOnce(new Error('denied'));
+    await expect(service.respondToReview('seller-1', UserRole.FARMER, 'review-1', { response: 'Thank you.' } as any)).rejects.toThrow('denied');
+    expect(prisma.marketplaceReview.findUnique).not.toHaveBeenCalled();
   });
 
   it('blocks quotes for a seller under an active Marketplace-wide restriction', async () => {
@@ -869,8 +1071,14 @@ describe('MarketplaceService', () => {
     await expect(service.quoteOrder('buyer-1', UserRole.FARMER, 'listing-1', { quantity: 1 })).rejects.toThrow('Marketplace listing not found');
   });
 
+  it('requires a meaningful reason before changing Marketplace commerce policy', async () => {
+    await expect(service.updateCommercePolicy('admin-1', UserRole.ADMIN, { feesEnabled: true, reason: 'short' } as any))
+      .rejects.toThrow('A meaningful Marketplace commerce-policy change reason (8-500 characters) is required.');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('reserves tax policy changes for Super Admin/God Mode', async () => {
-    await expect(service.updateCommercePolicy('admin-1', UserRole.ADMIN, { taxEnabled: true, taxPercent: 18, taxReviewReference: 'reviewed-policy' } as any)).rejects.toThrow('Tax policy changes require Super Admin');
+    await expect(service.updateCommercePolicy('admin-1', UserRole.ADMIN, { taxEnabled: true, taxPercent: 18, taxReviewReference: 'reviewed-policy', reason: 'Tax policy review required' } as any)).rejects.toThrow('Tax policy changes require Super Admin');
   });
 
   it('does not expose buyer identity in public listing Q&A', async () => {

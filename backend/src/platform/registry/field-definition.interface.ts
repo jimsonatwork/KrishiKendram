@@ -5,7 +5,8 @@ export type FieldValueType =
   | 'date'
   | 'datetime'
   | 'enum'
-  | 'object';
+  | 'object'
+  | 'array';
 
 export type FieldOverrideMode =
   | 'INHERITABLE'
@@ -36,6 +37,11 @@ export interface FieldValidationDefinition {
    * backend enum definition.
    */
   enumValues?: readonly string[];
+  minItems?: number;
+  maxItems?: number;
+  itemType?: 'string' | 'number' | 'boolean' | 'enum';
+  itemMaxLength?: number;
+  itemEnumValues?: readonly string[];
 }
 
 export interface FieldNormalizationDefinition {

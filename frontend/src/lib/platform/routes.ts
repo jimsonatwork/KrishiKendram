@@ -1,4 +1,4 @@
-export type AppRouteAudience = 'PUBLIC' | 'AUTHENTICATED' | 'SUPER_ADMIN'
+export type AppRouteAudience = 'PUBLIC' | 'AUTHENTICATED' | 'SUPER_ADMIN' | 'PLATFORM_ADMIN'
 
 export type AppRouteDefinition = {
   key: string
@@ -29,9 +29,9 @@ export const APP_ROUTES: readonly AppRouteDefinition[] = [
   { key: 'users', path: '/app/users', label: 'Users', audience: 'SUPER_ADMIN' },
   { key: 'roles', path: '/app/roles', label: 'Roles', audience: 'SUPER_ADMIN' },
   { key: 'audit', path: '/app/audit', label: 'Audit', audience: 'SUPER_ADMIN' },
-  { key: 'permissions', path: '/app/permissions', label: 'Permissions', audience: 'SUPER_ADMIN' },
+  { key: 'permissions', path: '/app/permissions', label: 'Permissions', audience: 'PLATFORM_ADMIN' },
   { key: 'resources', path: '/app/resources', label: 'Resources', audience: 'SUPER_ADMIN' },
-  { key: 'modules', path: '/app/modules', label: 'Modules', audience: 'SUPER_ADMIN' },
+  { key: 'modules', path: '/app/modules', label: 'Modules', audience: 'PLATFORM_ADMIN' },
   { key: 'capabilities', path: '/app/capabilities', label: 'Capabilities', audience: 'SUPER_ADMIN' },
   { key: 'database', path: '/app/database', label: 'Database', audience: 'SUPER_ADMIN' },
   { key: 'connections', path: '/app/connections', label: 'Infrastructure & Connections', audience: 'SUPER_ADMIN' },
@@ -48,5 +48,6 @@ export function routeForPath(path: string): AppRouteDefinition | undefined {
 export function canRenderRoute(route: AppRouteDefinition, role: string): boolean {
   if (route.audience === 'PUBLIC') return true
   if (route.audience === 'SUPER_ADMIN') return role === 'SUPER_ADMIN'
+  if (route.audience === 'PLATFORM_ADMIN') return role === 'ADMIN' || role === 'SUPER_ADMIN'
   return Boolean(role)
 }

@@ -220,28 +220,38 @@ export class CropsService {
       ownerId: farm.ownerId,
     });
 
-    this.validateCropField('farmId', farmId);
     const normalizedName = this.validateCropName(input.name);
-    const normalizedVariety = this.validateOptionalCropField('variety', input.variety) as string | undefined;
     const normalizedSeason = this.validateCropField(
       'season',
       input.season ?? options.defaultSeason,
-    ) as CropSeason;
+    );
     const requestedStatus = input.status ?? options.defaultStatus;
     const normalizedStatus = requestedStatus === undefined
       ? undefined
-      : this.validateCropField('status', requestedStatus) as CropStatus | undefined;
-    const sowingDate =
-      input.sowingDate ??
-      options.defaultSowingDate;
-    this.validateOptionalCropField('sowingDate', sowingDate);
-    const normalizedHarvestDate = this.validateOptionalCropField(
-      'harvestDate',
-      input.harvestDate,
-    ) as Date | undefined;
-    const normalizedArea = this.validateOptionalCropField('area', input.area) as number | undefined;
-    const normalizedUnit = this.validateOptionalCropField('unit', input.unit) as string | undefined;
-    const normalizedNotes = this.validateOptionalCropField('notes', input.notes) as string | undefined;
+      : this.validateCropField('status', requestedStatus);
+    const normalizedVariety = input.variety === undefined
+      ? undefined
+      : this.validateCropResourceField('variety', input.variety) as string;
+    const requestedSowingDate = input.sowingDate ?? options.defaultSowingDate;
+    const sowingDate = requestedSowingDate === undefined
+      ? undefined
+      : this.validateCropResourceField('sowingDate', requestedSowingDate) as Date;
+    const harvestDate = input.harvestDate === undefined
+      ? undefined
+      : this.validateCropResourceField('harvestDate', input.harvestDate) as Date;
+    const normalizedArea = input.area === undefined
+      ? undefined
+      : this.validateCropResourceField('area', input.area) as number;
+    const normalizedUnit = input.unit === undefined
+      ? undefined
+      : this.validateCropResourceField('unit', input.unit) as string;
+    const normalizedNotes = input.notes === undefined
+      ? undefined
+      : this.validateCropResourceField('notes', input.notes) as string;
+
+    if (sowingDate && harvestDate && harvestDate < sowingDate) {
+      throw new BadRequestException('Crop harvest date cannot be before its sowing date.');
+    }
 
     if (tx) await assertFarmActive(tx, farmId);
 
@@ -301,7 +311,7 @@ export class CropsService {
             sowingDate ??
             (options.preserveNullDates ? null : undefined),
           harvestDate:
-            normalizedHarvestDate ??
+            harvestDate ??
             (options.preserveNullDates ? null : undefined),
           area: normalizedArea,
           unit: normalizedUnit,
@@ -342,7 +352,7 @@ export class CropsService {
             sowingDate ??
             (options.preserveNullDates ? null : undefined),
           harvestDate:
-            normalizedHarvestDate ??
+            harvestDate ??
             (options.preserveNullDates ? null : undefined),
           area: normalizedArea,
           unit: normalizedUnit,
@@ -576,6 +586,8 @@ export class CropsService {
         id: true,
         farmId: true,
         status: true,
+        sowingDate: true,
+        harvestDate: true,
         farm: {
           select: {
             id: true,
@@ -606,34 +618,36 @@ export class CropsService {
       ),
     });
 
+    if ((dto as UpdateCropDto & { farmId?: string }).farmId !== undefined) {
+      throw new BadRequestException('A Crop cannot be moved to another farm through update.');
+    }
+
+    const nextSowingDate = dto.sowingDate
+      ? this.validateCropResourceField('sowingDate', new Date(dto.sowingDate)) as Date
+      : cropContext.sowingDate;
+    const nextHarvestDate = dto.harvestDate
+      ? this.validateCropResourceField('harvestDate', new Date(dto.harvestDate)) as Date
+      : cropContext.harvestDate;
+    if (nextSowingDate && nextHarvestDate && nextHarvestDate < nextSowingDate) {
+      throw new BadRequestException('Crop harvest date cannot be before its sowing date.');
+    }
+
     let updateData = {
-      name: dto.name !== undefined
-        ? this.validateCropName(dto.name)
-        : undefined,
-      variety: dto.variety !== undefined
-        ? this.validateCropField('variety', dto.variety) as string
-        : undefined,
-      season: dto.season !== undefined
-        ? this.validateCropField('season', dto.season) as CropSeason
-        : undefined,
-      status: dto.status !== undefined
-        ? this.validateCropField('status', dto.status) as CropStatus
-        : undefined,
-      sowingDate: dto.sowingDate !== undefined
-        ? this.validateCropField('sowingDate', new Date(dto.sowingDate)) as Date
-        : undefined,
-      harvestDate: dto.harvestDate !== undefined
-        ? this.validateCropField('harvestDate', new Date(dto.harvestDate)) as Date
-        : undefined,
-      area: dto.area !== undefined
-        ? this.validateCropField('area', dto.area) as number
-        : undefined,
-      unit: dto.unit !== undefined
-        ? this.validateCropField('unit', dto.unit) as string
-        : undefined,
-      notes: dto.notes !== undefined
-        ? this.validateCropField('notes', dto.notes) as string
-        : undefined,
+      ...dto,
+      variety: dto.variety === undefined
+        ? undefined
+        : this.validateCropResourceField('variety', dto.variety) as string,
+      sowingDate: dto.sowingDate ? nextSowingDate : undefined,
+      harvestDate: dto.harvestDate ? nextHarvestDate : undefined,
+      area: dto.area === undefined
+        ? undefined
+        : this.validateCropResourceField('area', dto.area) as number,
+      unit: dto.unit === undefined
+        ? undefined
+        : this.validateCropResourceField('unit', dto.unit) as string,
+      notes: dto.notes === undefined
+        ? undefined
+        : this.validateCropResourceField('notes', dto.notes) as string,
     };
 
     if (dto.name !== undefined) {
@@ -701,17 +715,22 @@ export class CropsService {
   private validateCropField<T extends string>(
     field: 'season' | 'status',
     value: T,
-  ): T;
-  private validateCropField(fieldName: string, value: unknown): unknown;
-  private validateCropField(fieldName: string, value: unknown): unknown {
+  ): T {
+    const result = this.registry.validateResourceField('crop', field, value);
+    if (!result.valid) {
+      throw new BadRequestException({
+        message: `Invalid crop ${field}.`,
+        errors: result.errors,
+      });
+    }
+    return result.value as T;
+  }
+
+  private validateCropResourceField(fieldName: string, value: unknown): unknown {
     const result = this.registry.validateResourceField('crop', fieldName, value);
     if (!result.valid) {
-      const message = fieldName === 'season' || fieldName === 'status'
-        ? `Invalid crop ${fieldName}.`
-        : `Invalid crop field: ${fieldName}.`;
       throw new BadRequestException({
-        message,
-        field: fieldName,
+        message: `Invalid crop ${fieldName}.`,
         errors: result.errors,
       });
     }
@@ -719,16 +738,20 @@ export class CropsService {
   }
 
   private validateCropName(name: string): string {
-    return this.validateCropField('name', name) as string;
-  }
+    const result = this.registry.validateResourceField(
+      'crop',
+      'name',
+      name,
+    );
 
-  private validateOptionalCropField(
-    fieldName: string,
-    value: unknown,
-  ): unknown {
-    return value === undefined
-      ? undefined
-      : this.validateCropField(fieldName, value);
+    if (!result.valid) {
+      throw new BadRequestException({
+        message: 'Invalid crop name.',
+        errors: result.errors,
+      });
+    }
+
+    return result.value as string;
   }
 
   async restore(

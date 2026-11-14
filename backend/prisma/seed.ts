@@ -25,6 +25,7 @@ const RESOURCE_CAPABILITY_ACTIONS: AuthorizationAction[] = [
   AuthorizationAction.DELETE,
   AuthorizationAction.RESTORE,
   AuthorizationAction.ASSIGN,
+  AuthorizationAction.EXPORT,
 ];
 
 const ADMINISTRATIVE_ROLES: UserRole[] = [
@@ -80,6 +81,7 @@ const FARMER_RESOURCE_SCOPES: Record<string, string> = {
   marketplaceOrder: 'OWN',
   inventoryItem: 'FARM',
   financialRecord: 'FARM',
+  farmReport: 'FARM',
 };
 
 function getFarmerScope(resource: ResourceDefinition): string | null {
@@ -143,18 +145,17 @@ async function seedResourceCapabilities() {
           );
         }
 
+        // Registry-owned role grants are explicit per capability and scope.
+        // They are additive; role assignments not declared here are preserved.
+        const registryRoles = capability.roleGrants?.[scope as keyof typeof capability.roleGrants] ?? [];
+        if (registryRoles.length > 0) {
+          await reconcileRolePermissions(permission.id, registryRoles);
+        }
+
         // Every authenticated role may read its own conversation only.
         // The OWN scope is enforced by AuthorizationService ownerId matching;
         // no global conversation-read capability is created.
         if (resource.name === 'conversation' && scope === 'OWN') {
-          await reconcileRolePermissions(permission.id, ALL_USER_ROLES);
-          continue;
-        }
-
-        // Marketplace is open to buyers and sellers across account types.
-        // Seller profiles are personal account data: granting the OWN scope
-        // to authenticated roles still requires ownerId === userId at runtime.
-        if (resource.name === 'marketplaceSellerProfile' && scope === 'OWN') {
           await reconcileRolePermissions(permission.id, ALL_USER_ROLES);
           continue;
         }

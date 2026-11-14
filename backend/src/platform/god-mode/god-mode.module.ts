@@ -5,13 +5,13 @@ import { AuditModule } from '../audit/audit.module';
 import { RegistryModule } from '../registry/registry.module';
 import { GodModeController } from './god-mode.controller';
 import { GodModeService } from './god-mode.service';
-import { GodConfigurationService } from './god-configuration.service';
+import { GodConfigurationModule } from './god-configuration.module';
 import { GodDatabaseCredentialService } from './god-database-credential.service';
 
 @Module({
-  imports: [PrismaModule, AuditModule, RegistryModule, AiModule],
+  imports: [PrismaModule, AuditModule, RegistryModule, AiModule, GodConfigurationModule],
   controllers: [GodModeController],
-  providers: [GodModeService, GodConfigurationService, GodDatabaseCredentialService],
-  exports: [GodModeService, GodConfigurationService],
+  providers: [GodModeService, GodDatabaseCredentialService],
+  exports: [GodModeService, GodConfigurationModule],
 })
 export class GodModeModule {}

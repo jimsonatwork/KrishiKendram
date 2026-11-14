@@ -38,6 +38,23 @@ test('Super Admin can inspect declared, missing and stale permission registry en
     fieldPermissions: [],
   }]
 
+  let roleGrantReconciliation = {
+    summary: { declaredRoleGrantCount: 4, persistedRoleGrantCount: 2, coveredCount: 2, missingCount: 2, staleCount: 1 },
+    declared: [
+      { module: 'marketplace', resource: 'marketplaceListing', action: 'CREATE', scope: 'OWN', role: 'BUYER', persisted: true, permissionId: 'listing-create-own' },
+      { module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN', role: 'BUYER', persisted: true, permissionId: 'order-create-own' },
+      { module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN', role: 'MERCHANT', persisted: false, permissionId: 'order-create-own' },
+      { module: 'marketplace', resource: 'marketplaceReview', action: 'CREATE', scope: 'OWN', role: 'FARMER', persisted: false, permissionId: 'review-create-own' },
+    ],
+    missing: [
+      { module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN', role: 'MERCHANT', persisted: false, permissionId: 'order-create-own' },
+      { module: 'marketplace', resource: 'marketplaceReview', action: 'CREATE', scope: 'OWN', role: 'FARMER', persisted: false, permissionId: 'review-create-own' },
+    ],
+    stale: [
+      { permissionId: 'permission-marketplace-stale', module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN', role: 'AUDITOR', disposition: 'PRESERVE_UNTIL_REVIEW' },
+    ],
+  }
+
   const reconciliation = {
     summary: {
       declaredCount: 3,
@@ -81,6 +98,15 @@ test('Super Admin can inspect declared, missing and stale permission registry en
       databaseWriteAllowed: false, runtime: { reachable: false, modelInstalled: false },
     } })
     if (path === '/platform/permissions/reconciliation') return route.fulfill({ json: reconciliation })
+    if (path === '/platform/permissions/role-grant-reconciliation') return route.fulfill({ json: roleGrantReconciliation })
+    if (path === '/platform/permissions/reconcile-registry-role-grants' && request.method() === 'POST') {
+      roleGrantReconciliation = {
+        ...roleGrantReconciliation,
+        summary: { ...roleGrantReconciliation.summary, persistedRoleGrantCount: 4, coveredCount: 4, missingCount: 0 },
+        missing: [],
+      }
+      return route.fulfill({ json: { createdCount: 2, created: [], removedCount: 0, stalePreservedCount: 1, reconciliation: roleGrantReconciliation } })
+    }
     if (path === '/platform/permissions') return route.fulfill({ json: permissions })
     return route.fulfill({ json: [] })
   })
@@ -98,6 +124,15 @@ test('Super Admin can inspect declared, missing and stale permission registry en
   await expect(reconciliationSection.getByText('CREATE · FARM', { exact: true })).toBeVisible()
   await expect(reconciliationSection.getByText('DELETE · FARM', { exact: true })).toBeVisible()
   await expect(reconciliationSection.getByText('permission-stale', { exact: true })).toBeVisible()
+
+  const roleGrantSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Registry role-grant reconciliation' }) })
+  await expect(roleGrantSection).toBeVisible()
+  await expect(roleGrantSection.getByText('Missing assignments', { exact: true })).toBeVisible()
+  await expect(roleGrantSection.getByText('MERCHANT', { exact: false })).toBeVisible()
+  await roleGrantSection.getByLabel('Role grant reconciliation reason').fill('Apply the cross-sector Marketplace participant role policy')
+  await roleGrantSection.getByRole('button', { name: 'Add missing declared role grants' }).click()
+  await expect(roleGrantSection.getByText('Added 2 Registry-declared role grants.', { exact: false })).toBeVisible()
+  await expect(roleGrantSection.getByText('All Registry-declared role grants are persisted.')).toBeVisible()
 
   await expect(page.getByRole('heading', { name: 'Persisted authorization' })).toBeVisible()
   await expect(page.getByText('SUPER_ADMIN', { exact: true })).toBeVisible()

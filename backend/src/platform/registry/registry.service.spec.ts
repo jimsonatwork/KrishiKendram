@@ -971,6 +971,20 @@ describe('RegistryService - module integrity', () => {
         "Resource 'invalid-capability-duplicate-scope' capability 'READ' declares duplicate scopes.",
       );
     });
+
+    it('rejects role grants assigned to a scope not declared by the capability', () => {
+      expect(() => registry.register({
+        module: 'marketplace', name: 'invalid-role-scope', model: 'InvalidRoleScope',
+        capabilities: [{ action: 'CREATE' as never, scopes: ['OWN'] as never, roleGrants: { GLOBAL: ['BUYER'] } as never }],
+      })).toThrow('assigns roles to undeclared scope GLOBAL');
+    });
+
+    it('rejects duplicate role grants within a declared scope', () => {
+      expect(() => registry.register({
+        module: 'marketplace', name: 'invalid-duplicate-role', model: 'InvalidDuplicateRole',
+        capabilities: [{ action: 'CREATE' as never, scopes: ['OWN'] as never, roleGrants: { OWN: ['BUYER', 'BUYER'] } as never }],
+      })).toThrow('declares duplicate role grants');
+    });
   });
 
 });

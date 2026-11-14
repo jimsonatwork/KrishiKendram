@@ -1,5 +1,6 @@
 import { FieldValidationService } from './field-validation.service';
 import { CROP_FIELD_DEFINITIONS } from './definitions/fields/crop-field-definitions';
+import { GENERIC_RESOURCE_NAME_FIELD_DEFINITION } from './definitions/fields/generic-resource-field-definitions';
 import { cropResource } from './definitions/resources/crop.resource';
 
 describe('FieldValidationService', () => {
@@ -180,6 +181,29 @@ describe('FieldValidationService', () => {
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
   });
+
+  it('validates array item enums and maximum item counts centrally', () => {
+    const definition = {
+      name: 'moduleTargets',
+      type: 'array' as const,
+      validation: { maxItems: 2, itemType: 'enum' as const, itemEnumValues: ['farms', 'crops', 'finance'] },
+    };
+    expect(validator.validate(definition, ['farms', 'finance']).valid).toBe(true);
+    expect(validator.validate(definition, ['farms', 'unknown']).valid).toBe(false);
+    expect(validator.validate(definition, ['farms', 'crops', 'finance']).errors)
+      .toContain('Array must contain no more than 2 item(s).');
+  });
+
+  it('validates array string item lengths and rejects non-arrays', () => {
+    const definition = {
+      name: 'cropInterests',
+      type: 'array' as const,
+      validation: { maxItems: 2, itemType: 'string' as const, itemMaxLength: 5 },
+    };
+    expect(validator.validate(definition, ['paddy', 'wheat']).valid).toBe(true);
+    expect(validator.validate(definition, ['paddy', 'long-name']).valid).toBe(false);
+    expect(validator.validate(definition, 'paddy').errors).toContain('Field must be an array.');
+  });
 });
 
 describe('FieldValidationService normalization', () => {
@@ -266,7 +290,7 @@ describe('FieldValidationService normalization', () => {
 
 describe('Central crop field registry definitions', () => {
   const validator = new FieldValidationService();
-  const fields = new Map(CROP_FIELD_DEFINITIONS.map((field) => [field.name, field]));
+  const fields = new Map([GENERIC_RESOURCE_NAME_FIELD_DEFINITION, ...CROP_FIELD_DEFINITIONS].map((field) => [field.name, field]));
 
   it('defines every field referenced by the Crop resource centrally', () => {
     const registeredNames = new Set(fields.keys());
@@ -281,7 +305,7 @@ describe('Central crop field registry definitions', () => {
   });
 
   it('trims crop names and rejects blank names', () => {
-    const definition = fields.get('cropName')!;
+    const definition = fields.get('name')!;
     expect(validator.validate(definition, '  Paddy  ')).toMatchObject({
       valid: true,
       value: 'Paddy',

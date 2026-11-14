@@ -40,9 +40,12 @@ describe('FinanceService', () => {
   });
   it('authorizes the farm before creating and audit-records an expense', async () => {
     prisma.farm.findFirst.mockResolvedValue(farm);
-    await service.create('farmer-1', UserRole.FARMER, { farmId: 'farm-1', type: FinancialRecordType.EXPENSE, category: 'Fertilizer', amount: 250 });
+    const occurredAt = '2026-10-31T12:30:00.000Z';
+    await service.create('farmer-1', UserRole.FARMER, { farmId: 'farm-1', type: FinancialRecordType.EXPENSE, category: 'Fertilizer', amount: 250, occurredAt });
     expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({ module: 'finance', resource: 'financialRecord', action: 'CREATE', farmId: 'farm-1' }));
-    expect(prisma.farmFinancialRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({ farmId: 'farm-1', createdBy: 'farmer-1', currency: 'INR', amount: 250 }) });
+    expect(registry.validateResourceField).toHaveBeenCalledWith('financialRecord', 'type', FinancialRecordType.EXPENSE);
+    expect(registry.validateResourceField).toHaveBeenCalledWith('financialRecord', 'occurredAt', new Date(occurredAt));
+    expect(prisma.farmFinancialRecord.create).toHaveBeenCalledWith({ data: expect.objectContaining({ farmId: 'farm-1', createdBy: 'farmer-1', currency: 'INR', amount: 250, occurredAt: new Date(occurredAt) }) });
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ resourceType: 'financialRecord', action: 'CREATE' }));
   });
   it('rejects a missing farm without persistence', async () => {

@@ -818,6 +818,31 @@ describe('AuthorizationService', () => {
     });
   });
 
+
+  it('blocks new mutations for a disabled module while retaining read and history authorization checks', async () => {
+    const moduleLifecycle = { isOperational: jest.fn().mockReturnValue(false) };
+    const guardedService = new AuthorizationService(
+      prisma,
+      fieldPolicyEvaluationService as any,
+      permissionService as any,
+      farmAccessService as any,
+      moduleLifecycle as any,
+    );
+    permissionService.findForAuthorization.mockResolvedValue([]);
+
+    await expect(
+      guardedService.authorize({ ...request, action: AuthorizationAction.CREATE }),
+    ).resolves.toMatchObject({ allowed: false });
+    expect(permissionService.findForAuthorization).not.toHaveBeenCalled();
+
+    await guardedService.authorize({ ...request, action: AuthorizationAction.READ });
+    expect(permissionService.findForAuthorization).toHaveBeenCalledTimes(1);
+
+    permissionService.findForAuthorization.mockClear();
+    await guardedService.authorize({ ...request, action: AuthorizationAction.READ_HISTORY });
+    expect(permissionService.findForAuthorization).toHaveBeenCalledTimes(1);
+  });
+
   describe('authorization decisions', () => {
     it('returns the exact permissionId that grants access', async () => {
       const permission = {

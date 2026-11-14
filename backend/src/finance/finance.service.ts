@@ -41,13 +41,15 @@ export class FinanceService {
     const farm = await this.prisma.farm.findFirst({ where: { id: dto.farmId, deletedAt: null }, select: { id: true, ownerId: true } });
     if (!farm) throw new NotFoundException('Farm not found.');
     await this.assertCan(userId, role, AuthorizationAction.CREATE, farm.id, farm.ownerId);
+    const type = this.validate('type', dto.type) as FinancialRecordType;
     const category = this.validate('category', dto.category) as string;
     const amount = this.validate('amount', dto.amount) as number;
     const currency = this.validate('currency', (dto.currency || 'INR').toUpperCase()) as string;
+    const occurredAt = this.validate('occurredAt', dto.occurredAt ? new Date(dto.occurredAt) : new Date()) as Date;
     const notes = dto.notes === undefined ? undefined : this.validate('notes', dto.notes) as string;
     const reference = dto.reference === undefined ? undefined : this.validate('reference', dto.reference) as string;
     return this.prisma.$transaction(async tx => {
-      const record = await tx.farmFinancialRecord.create({ data: { farmId: farm.id, type: dto.type, category, amount, currency, occurredAt: dto.occurredAt ? new Date(dto.occurredAt) : new Date(), reference, notes, createdBy: userId } });
+      const record = await tx.farmFinancialRecord.create({ data: { farmId: farm.id, type, category, amount, currency, occurredAt, reference, notes, createdBy: userId } });
       await this.audit.createInTransaction(tx, { actorId: userId, action: 'CREATE', resourceType: 'financialRecord', resourceId: record.id, description: 'Farm financial record created', metadata: { farmId: farm.id, type: dto.type, amount, currency } });
       return record;
     });
@@ -57,8 +59,8 @@ export class FinanceService {
     await this.assertCan(userId, role, AuthorizationAction.UPDATE, context.farmId, context.farm.ownerId, id);
     const data: Record<string, unknown> = {};
     for (const field of ['category', 'amount', 'currency', 'reference', 'notes'] as const) if (dto[field] !== undefined) data[field] = this.validate(field, field === 'currency' ? String(dto[field]).toUpperCase() : dto[field]);
-    if (dto.type !== undefined) data.type = dto.type;
-    if (dto.occurredAt !== undefined) data.occurredAt = new Date(dto.occurredAt);
+    if (dto.type !== undefined) data.type = this.validate('type', dto.type);
+    if (dto.occurredAt !== undefined) data.occurredAt = this.validate('occurredAt', new Date(dto.occurredAt));
     return this.prisma.$transaction(async tx => {
       const record = await tx.farmFinancialRecord.update({ where: { id }, data });
       await this.audit.createInTransaction(tx, { actorId: userId, action: 'UPDATE', resourceType: 'financialRecord', resourceId: id, description: 'Farm financial record updated', metadata: { fields: Object.keys(data) } });
