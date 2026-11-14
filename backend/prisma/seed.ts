@@ -75,7 +75,11 @@ const FARMER_RESOURCE_SCOPES: Record<string, string> = {
   farmRecord: 'FARM',
   crop: 'OWN',
   livestock: 'OWN',
+  livestockRecord: 'FARM',
   marketplaceListing: 'OWN',
+  marketplaceOrder: 'OWN',
+  inventoryItem: 'FARM',
+  financialRecord: 'FARM',
 };
 
 function getFarmerScope(resource: ResourceDefinition): string | null {
@@ -143,6 +147,14 @@ async function seedResourceCapabilities() {
         // The OWN scope is enforced by AuthorizationService ownerId matching;
         // no global conversation-read capability is created.
         if (resource.name === 'conversation' && scope === 'OWN') {
+          await reconcileRolePermissions(permission.id, ALL_USER_ROLES);
+          continue;
+        }
+
+        // Marketplace is open to buyers and sellers across account types.
+        // Seller profiles are personal account data: granting the OWN scope
+        // to authenticated roles still requires ownerId === userId at runtime.
+        if (resource.name === 'marketplaceSellerProfile' && scope === 'OWN') {
           await reconcileRolePermissions(permission.id, ALL_USER_ROLES);
           continue;
         }

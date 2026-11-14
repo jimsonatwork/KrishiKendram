@@ -6,6 +6,7 @@ import {
 
 import { Prisma, UserRole } from '@prisma/client';
 import { AuditService } from '../platform/audit/audit.service';
+import { assertFarmActive } from './farm-asset-active.guard';
 
 import { AuthorizationService } from '../platform/authorization/authorization.service';
 import { RegistryService } from '../platform/registry/registry.service';
@@ -214,7 +215,7 @@ export class FarmsService {
         deletedAt: null,
       },
       include: {
-        assets: true,
+        assets: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         records: true,
       },
       orderBy: {
@@ -253,10 +254,11 @@ export class FarmsService {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
-    if (!farmContext) {
+    if (!farmContext || farmContext.deletedAt) {
       throw new NotFoundException('Farm not found');
     }
 
@@ -285,7 +287,7 @@ export class FarmsService {
         id,
       },
       include: {
-        assets: true,
+        assets: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         records: true,
         owner: {
           select: {
@@ -322,10 +324,11 @@ export class FarmsService {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
-    if (!farmContext) {
+    if (!farmContext || farmContext.deletedAt) {
       throw new NotFoundException('Farm not found');
     }
 
@@ -494,6 +497,7 @@ export class FarmsService {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
@@ -539,10 +543,11 @@ export class FarmsService {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
-    if (!farmContext) {
+    if (!farmContext || farmContext.deletedAt) {
       throw new NotFoundException('Farm not found');
     }
 
@@ -564,6 +569,7 @@ export class FarmsService {
     const validatedData = this.validateFarmAssetFields(dto);
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const asset = await tx.farmAsset.create({
         data: {
           farmId,
@@ -642,16 +648,18 @@ export class FarmsService {
       select: {
         id: true,
         farmId: true,
+        deletedAt: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
     });
 
-    if (!assetContext) {
+    if (!assetContext || assetContext.deletedAt || assetContext.farm.deletedAt) {
       throw new NotFoundException('Asset not found');
     }
 
@@ -678,6 +686,7 @@ export class FarmsService {
     const validatedData = this.validateFarmAssetFields(dto, true);
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const asset = await tx.farmAsset.update({
         where: { id: assetId },
         data: validatedData,
@@ -711,16 +720,18 @@ export class FarmsService {
       select: {
         id: true,
         farmId: true,
+        deletedAt: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
     });
 
-    if (!assetContext) {
+    if (!assetContext || assetContext.deletedAt || assetContext.farm.deletedAt) {
       throw new NotFoundException('Asset not found');
     }
 
@@ -745,6 +756,7 @@ export class FarmsService {
     });
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const endedAt = new Date();
 
       await this.relationships.terminateResourceRelationships(
@@ -752,18 +764,105 @@ export class FarmsService {
         'farmAsset',
         assetId,
         endedAt,
-        'Farm asset deleted',
+        'Farm asset archived',
       );
 
-      const deleted = await tx.farmAsset.delete({
+      const archived = await tx.farmAsset.update({
         where: { id: assetId },
+        data: { deletedAt: endedAt },
       });
       await this.audit.createInTransaction(tx, {
-        actorId: userId, action: 'DELETE', resourceType: 'farmAsset', resourceId: assetId,
-        description: 'Farm asset deleted',
-        metadata: { farmId, type: deleted.type, name: deleted.name, quantity: deleted.quantity, unit: deleted.unit },
+        actorId: userId, action: 'ARCHIVE', resourceType: 'farmAsset', resourceId: assetId,
+        description: 'Farm asset archived',
+        metadata: { farmId, type: archived.type, name: archived.name, quantity: archived.quantity, unit: archived.unit, archivedAt: endedAt.toISOString() },
       });
-      return deleted;
+      return archived;
+    });
+  }
+
+  async findArchivedFarmAssets(
+    farmId: string,
+    userId: string,
+    role: UserRole,
+  ) {
+    const farm = await this.prisma.farm.findUnique({
+      where: { id: farmId, deletedAt: null },
+      select: { id: true, ownerId: true, deletedAt: true },
+    });
+    if (!farm || farm.deletedAt) throw new NotFoundException('Farm not found');
+
+    await this.authorization.assertCan({
+      user: { userId, role },
+      module: 'farms',
+      resource: 'farm',
+      action: AuthorizationAction.READ,
+      resourceId: farm.id,
+      ownerId: await this.getCurrentFarmOwnerId(farm.id, farm.ownerId),
+    });
+
+    return this.prisma.farmAsset.findMany({
+      where: { farmId, deletedAt: { not: null } },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async restoreAsset(
+    farmId: string,
+    assetId: string,
+    userId: string,
+    role: UserRole,
+  ) {
+    const asset = await this.prisma.farmAsset.findUnique({
+      where: { id: assetId },
+      select: {
+        id: true,
+        farmId: true,
+        deletedAt: true,
+        farm: { select: { id: true, ownerId: true, deletedAt: true } },
+      },
+    });
+    if (!asset || !asset.deletedAt || asset.farmId !== farmId || asset.farm.deletedAt) {
+      throw new NotFoundException('Archived asset not found');
+    }
+
+    const lastOwner = await this.prisma.resourceRelationship.findFirst({
+      where: { resourceType: 'farmAsset', resourceId: assetId, relationshipType: 'OWNER' },
+      orderBy: [{ validFrom: 'desc' }, { id: 'desc' }],
+      select: { userId: true },
+    });
+    const ownerId = lastOwner?.userId ?? asset.farm.ownerId;
+
+    await this.authorization.assertCan({
+      user: { userId, role },
+      module: 'farms',
+      resource: 'farmAsset',
+      action: AuthorizationAction.RESTORE,
+      resourceId: asset.id,
+      farmId: asset.farmId,
+      ownerId,
+    });
+
+    return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
+      const claim = await tx.farmAsset.updateMany({
+        where: { id: assetId, farmId, deletedAt: { not: null } },
+        data: { deletedAt: null },
+      });
+      if (claim.count !== 1) throw new NotFoundException('Archived asset not found');
+
+      const restored = await tx.farmAsset.findUnique({ where: { id: assetId } });
+      if (!restored) throw new NotFoundException('Archived asset not found');
+      const restoredAt = new Date();
+      await this.relationships.createOwnerRelationship(tx, 'farmAsset', assetId, ownerId, restoredAt);
+      await this.audit.createInTransaction(tx, {
+        actorId: userId,
+        action: 'RESTORE',
+        resourceType: 'farmAsset',
+        resourceId: assetId,
+        description: 'Farm asset restored',
+        metadata: { farmId, ownerId, restoredAt: restoredAt.toISOString() },
+      });
+      return restored;
     });
   }
 
@@ -780,6 +879,16 @@ export class FarmsService {
     userId: string,
     role: UserRole,
   ) {
+    // Re-check inside the caller's transaction so Intake cannot append history
+    // to a farm archived after the outer workflow performed its authorization.
+    const activeFarm = await tx.farm.findFirst({
+      where: { id: farmId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!activeFarm) {
+      throw new NotFoundException('Farm not found');
+    }
+
     const validatedData = this.validateFarmRecordFields(dto);
 
     if (
@@ -836,10 +945,11 @@ export class FarmsService {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
-    if (!farmContext) {
+    if (!farmContext || farmContext.deletedAt) {
       throw new NotFoundException('Farm not found');
     }
 
@@ -891,6 +1001,7 @@ export class FarmsService {
         : validatedData.title;
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const record = await tx.farmRecord.create({
         data: {
           farmId,
@@ -967,7 +1078,19 @@ export class FarmsService {
     });
 
     return this.prisma.$transaction(async (tx) => {
-      const farm = await tx.farm.update({ where: { id }, data: { deletedAt: null } });
+      // Atomic state predicate prevents concurrent restore requests from
+      // creating duplicate active OWNER relationships or duplicate audit rows.
+      const claim = await tx.farm.updateMany({
+        where: { id, deletedAt: { not: null } },
+        data: { deletedAt: null },
+      });
+      if (claim.count !== 1) {
+        throw new NotFoundException('Archived farm not found');
+      }
+      const farm = await tx.farm.findUnique({ where: { id } });
+      if (!farm) {
+        throw new NotFoundException('Archived farm not found');
+      }
       const restoredAt = new Date();
       await this.relationships.createOwnerRelationship(tx, 'farm', farm.id, ownerId, restoredAt);
       await this.audit.createInTransaction(tx, {

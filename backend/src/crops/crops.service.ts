@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RegistryService } from '../platform/registry/registry.service';
 import { ResourceRelationshipService } from '../platform/relationships/relationship.service';
 import { AuditService } from '../platform/audit/audit.service';
+import { assertFarmActive } from '../farms/farm-asset-active.guard';
 
 import {
   AuthorizationAction,
@@ -25,6 +26,7 @@ import {
 
 import { CreateCropDto } from './dto/create-crop.dto';
 import { UpdateCropDto } from './dto/update-crop.dto';
+import { isCropStatusTransitionAllowed } from './crop-lifecycle.policy';
 
 @Injectable()
 export class CropsService {
@@ -193,10 +195,11 @@ export class CropsService {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
-    if (!farm) {
+    if (!farm || farm.deletedAt) {
       throw new NotFoundException('Farm not found.');
     }
 
@@ -224,10 +227,10 @@ export class CropsService {
       'season',
       input.season ?? options.defaultSeason,
     ) as CropSeason;
-    const normalizedStatus = this.validateOptionalCropField(
-      'status',
-      input.status ?? options.defaultStatus,
-    ) as CropStatus | undefined;
+    const requestedStatus = input.status ?? options.defaultStatus;
+    const normalizedStatus = requestedStatus === undefined
+      ? undefined
+      : this.validateCropField('status', requestedStatus) as CropStatus | undefined;
     const sowingDate =
       input.sowingDate ??
       options.defaultSowingDate;
@@ -239,6 +242,8 @@ export class CropsService {
     const normalizedArea = this.validateOptionalCropField('area', input.area) as number | undefined;
     const normalizedUnit = this.validateOptionalCropField('unit', input.unit) as string | undefined;
     const normalizedNotes = this.validateOptionalCropField('notes', input.notes) as string | undefined;
+
+    if (tx) await assertFarmActive(tx, farmId);
 
     /*
      * Intake historically prevented duplicate same-day Crop creation.
@@ -325,6 +330,7 @@ export class CropsService {
     }
 
     return this.prisma.$transaction(async (transaction) => {
+      await assertFarmActive(transaction, farmId);
       const crop = await transaction.crop.create({
         data: {
           farmId: farm.id,
@@ -453,12 +459,13 @@ export class CropsService {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
     });
 
-    if (!cropContext) {
+    if (!cropContext || cropContext.farm.deletedAt) {
       throw new NotFoundException('Crop not found.');
     }
 
@@ -557,9 +564,8 @@ export class CropsService {
     transaction?: Prisma.TransactionClient,
   ) {
     /*
-     * Only load the minimum Crop/Farm context needed to authorize the update.
-     * Full protected Crop data is unnecessary because the mutation operates
-     * directly on the supplied resource ID and update DTO.
+     * Load only the Crop/Farm context needed for authorization and lifecycle
+     * transition validation; the protected Crop payload remains unloaded.
      */
     const cropContext = await this.prisma.crop.findFirst({
       where: {
@@ -569,16 +575,18 @@ export class CropsService {
       select: {
         id: true,
         farmId: true,
+        status: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
     });
 
-    if (!cropContext) {
+    if (!cropContext || cropContext.farm.deletedAt) {
       throw new NotFoundException('Crop not found.');
     }
 
@@ -598,7 +606,7 @@ export class CropsService {
       ),
     });
 
-    const updateData = {
+    let updateData = {
       name: dto.name !== undefined
         ? this.validateCropName(dto.name)
         : undefined,
@@ -628,7 +636,42 @@ export class CropsService {
         : undefined,
     };
 
+    if (dto.name !== undefined) {
+      updateData = {
+        ...updateData,
+        name: this.validateCropName(dto.name),
+      };
+    }
+
+    let statusTransition: { from: CropStatus; to: CropStatus } | undefined;
+    if (dto.status !== undefined) {
+      const statusResult = this.registry.validateResourceField(
+        'crop',
+        'status',
+        dto.status,
+      );
+      if (!statusResult.valid) {
+        throw new BadRequestException({
+          message: 'Invalid crop status.',
+          errors: statusResult.errors,
+        });
+      }
+
+      const nextStatus = statusResult.value as CropStatus;
+      if (!isCropStatusTransitionAllowed(cropContext.status, nextStatus)) {
+        throw new BadRequestException(
+          `Crop status cannot move from ${cropContext.status} to ${nextStatus}.`,
+        );
+      }
+
+      updateData = { ...updateData, status: nextStatus };
+      if (nextStatus !== cropContext.status) {
+        statusTransition = { from: cropContext.status, to: nextStatus };
+      }
+    }
+
     const performUpdate = async (tx: Prisma.TransactionClient) => {
+      await assertFarmActive(tx, cropContext.farmId);
       const updated = await tx.crop.update({
         where: {
           id: cropId,
@@ -641,13 +684,38 @@ export class CropsService {
         action: 'UPDATE',
         resourceType: 'crop',
         resourceId: cropId,
-        description: 'Crop updated',
-        metadata: { fields: Object.keys(dto) },
+        description: statusTransition
+          ? `Crop lifecycle advanced from ${statusTransition.from} to ${statusTransition.to}`
+          : 'Crop updated',
+        metadata: {
+          fields: Object.keys(dto),
+          ...(statusTransition ? { statusTransition } : {}),
+        },
       });
 
       return updated;
     };
     return transaction ? performUpdate(transaction) : this.prisma.$transaction(performUpdate);
+  }
+
+  private validateCropField<T extends string>(
+    field: 'season' | 'status',
+    value: T,
+  ): T;
+  private validateCropField(fieldName: string, value: unknown): unknown;
+  private validateCropField(fieldName: string, value: unknown): unknown {
+    const result = this.registry.validateResourceField('crop', fieldName, value);
+    if (!result.valid) {
+      const message = fieldName === 'season' || fieldName === 'status'
+        ? `Invalid crop ${fieldName}.`
+        : `Invalid crop field: ${fieldName}.`;
+      throw new BadRequestException({
+        message,
+        field: fieldName,
+        errors: result.errors,
+      });
+    }
+    return result.value;
   }
 
   private validateCropName(name: string): string {
@@ -663,18 +731,6 @@ export class CropsService {
       : this.validateCropField(fieldName, value);
   }
 
-  private validateCropField(fieldName: string, value: unknown): unknown {
-    const result = this.registry.validateResourceField('crop', fieldName, value);
-    if (!result.valid) {
-      throw new BadRequestException({
-        message: `Invalid crop field: ${fieldName}.`,
-        field: fieldName,
-        errors: result.errors,
-      });
-    }
-    return result.value;
-  }
-
   async restore(
     userId: string,
     role: UserRole,
@@ -682,9 +738,9 @@ export class CropsService {
   ) {
     const cropContext = await this.prisma.crop.findFirst({
       where: { id: cropId, deletedAt: { not: null } },
-      select: { id: true, farmId: true, farm: { select: { id: true, ownerId: true } } },
+      select: { id: true, farmId: true, farm: { select: { id: true, ownerId: true, deletedAt: true } } },
     });
-    if (!cropContext) throw new NotFoundException('Archived crop not found.');
+    if (!cropContext || cropContext.farm.deletedAt) throw new NotFoundException('Archived crop not found.');
 
     const lastOwnerRelationship = await this.prisma.resourceRelationship.findFirst({
       where: {
@@ -707,6 +763,7 @@ export class CropsService {
       ownerId,
     });
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, cropContext.farmId);
       const crop = await tx.crop.update({ where: { id: cropId }, data: { deletedAt: null } });
       const restoredAt = new Date();
       await this.relationships.createOwnerRelationship(tx, 'crop', crop.id, ownerId, restoredAt);

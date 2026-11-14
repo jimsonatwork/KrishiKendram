@@ -51,6 +51,7 @@ import {
   Shield,
   ShieldCheck,
   Store,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Sprout,
@@ -78,8 +79,13 @@ const ConnectionsPage = lazy(() => import('@/pages/admin/ConnectionsPage').then(
 const AccessPage = lazy(() => import('@/pages/admin/AccessPage').then((m) => ({ default: m.AccessPage })))
 const FarmsPage = lazy(() => import('@/pages/farms/FarmsPage').then((m) => ({ default: m.FarmsPage })))
 const CropsPage = lazy(() => import('@/pages/crops/CropsPage').then((m) => ({ default: m.CropsPage })))
+const InventoryPage = lazy(() => import('@/pages/inventory/InventoryPage').then((m) => ({ default: m.InventoryPage })))
+const FinancePage = lazy(() => import('@/pages/finance/FinancePage').then((m) => ({ default: m.FinancePage })))
 const LivestockPage = lazy(() => import('@/pages/livestock/LivestockPage').then((m) => ({ default: m.LivestockPage })))
 const MarketplacePage = lazy(() => import('@/pages/marketplace/MarketplacePage').then((m) => ({ default: m.MarketplacePage })))
+const ShoppingPage = lazy(() => import('@/pages/marketplace/ShoppingPage').then((m) => ({ default: m.ShoppingPage })))
+const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })))
+const NotificationsPage = lazy(() => import('@/pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })))
 const ActivitiesPage = lazy(() => import('@/pages/activity/ActivitiesPage').then((m) => ({ default: m.ActivitiesPage })))
 const HistoryPage = lazy(() => import('@/pages/activity/HistoryPage').then((m) => ({ default: m.HistoryPage })))
 const AIIntakePage = lazy(() => import('@/pages/intake/AIIntakePage').then((m) => ({ default: m.AIIntakePage })))
@@ -881,6 +887,7 @@ function PortalLayout({
 }: {
   user: AuthUser
 }) {
+  const navigate = useNavigate()
   const location = useLocation()
   const currentRoute = routeForPath(location.pathname)
   const { logout } = useAuthStore()
@@ -994,6 +1001,16 @@ function PortalLayout({
               icon: <Wheat />,
             },
             {
+              label: 'Reports',
+              href: '/app/reports',
+              icon: <FileText />,
+            },
+            {
+              label: 'Notifications',
+              href: '/app/notifications',
+              icon: <Bell />,
+            },
+            {
               label: 'Livestock',
               href: '/app/livestock',
               icon: <PawPrint />,
@@ -1002,6 +1019,21 @@ function PortalLayout({
               label: 'Marketplace',
               href: '/app/marketplace',
               icon: <Store />,
+            },
+            {
+              label: 'Shop & Compare',
+              href: '/app/shop',
+              icon: <ShoppingBag />,
+            },
+            {
+              label: 'Inventory',
+              href: '/app/inventory',
+              icon: <Boxes />,
+            },
+            {
+              label: 'Finance',
+              href: '/app/finance',
+              icon: <BarChart3 />,
             },
             {
               label: 'Activities',
@@ -1042,10 +1074,20 @@ function PortalLayout({
     content = <FarmsPage />
   } else if (location.pathname === '/app/crops') {
     content = <CropsPage />
+  } else if (location.pathname === '/app/inventory') {
+    content = <InventoryPage />
+  } else if (location.pathname === '/app/finance') {
+    content = <FinancePage />
+  } else if (location.pathname === '/app/reports') {
+    content = <ReportsPage />
+  } else if (location.pathname === '/app/notifications') {
+    content = <NotificationsPage />
   } else if (location.pathname === '/app/livestock') {
     content = <LivestockPage />
   } else if (location.pathname === '/app/marketplace') {
     content = <MarketplacePage />
+  } else if (location.pathname === '/app/shop') {
+    content = <ShoppingPage />
   } else if (
     location.pathname === '/app/activities'
   ) {
@@ -1231,6 +1273,7 @@ function PortalLayout({
     variant="ghost"
     size="icon"
     aria-label="Notifications"
+    onClick={() => navigate('/app/notifications')}
   >
     <Bell />
   </Button>

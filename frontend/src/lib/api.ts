@@ -1,7 +1,7 @@
 export const DATA_REFRESH_POLICY = {
   staleAfterMs: 30_000,
-  refetchOnWindowFocus: true,
-  refetchOnRouteReturn: true,
+  refetchOnWindowFocus: false,
+  refetchOnRouteReturn: false,
   manualRefreshAlwaysAvailable: true,
 } as const
 
@@ -281,7 +281,28 @@ export type PlatformPermission = {
   fieldPermissions: { field: string; effect: string }[]
 }
 
+export type UserAccessMatrix = {
+  user: { id: string; name: string | null; email: string; role: string; status: string; authorityTier: string }
+  generatedAt: string
+  note: string
+  permissions: Array<{ module: string; section: string | null; resource: string | null; action: string; scope: string; roleGranted: boolean; userGrants: Array<{ effect: string; subjectType: string }> }>
+}
+
 export const api = {
+  userAccessMatrixSettings: (token: string) =>
+    request<{ enabled: boolean }>('/platform/permissions/access-matrix/settings', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+  setUserAccessMatrixSettings: (token: string, enabled: boolean, reason: string) =>
+    request<{ enabled: boolean }>('/platform/permissions/access-matrix/settings', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ enabled, reason }),
+    }),
+  userAccessMatrix: (userId: string, token: string) =>
+    request<UserAccessMatrix>('/platform/permissions/users/' + encodeURIComponent(userId) + '/access-matrix', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
   platformPermissions: (token: string) =>
     request<PlatformPermission[]>('/platform/permissions', {
       headers: { Authorization: 'Bearer ' + token },
@@ -375,6 +396,14 @@ export const api = {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(data),
+    }),
+
+  restoreUser: (id: string, token: string) =>
+    request<AdminUser>('/users/' + id + '/restore', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+      },
     }),
 
 	bulkDeleteUsers: (
@@ -799,7 +828,122 @@ export const api = {
       },
     }),
 
-  marketplaceListings: () => request<any[]>('/marketplace/listings'),
+  marketplaceCategories: () => request<string[]>('/marketplace/categories'),
+  marketplaceOfferingTypes: () => request<Array<{ type: string; label: string; description: string; fields: Array<{ key: string; label: string; type: 'text' | 'number' | 'boolean' | 'date' | 'url' | 'enum'; registryField: string; required?: boolean; options?: string[]; placeholder?: string; help?: string }> }>>('/marketplace/offering-types'),
+  marketplaceContextPolicy: (key: string) => request<any>('/marketplace/context-policies/' + encodeURIComponent(key)),
+  marketplaceListings: (filters?: { period?: string; category?: string }) => {
+    const params = new URLSearchParams()
+    if (filters?.period) params.set('period', filters.period)
+    if (filters?.category) params.set('category', filters.category)
+    return request<any[]>('/marketplace/listings' + (params.size ? '?' + params.toString() : ''))
+  },
+
+  marketplaceOrders: (token: string) => request<any[]>('/marketplace/orders/mine', {
+    headers: { Authorization: 'Bearer ' + token },
+  }),
+
+  marketplaceBuyerProfile: (token: string) => request<any>('/marketplace/buyer-profile/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceBuyerProfileContext: (module: string, token: string) => request<any>('/marketplace/buyer-profile/context/' + encodeURIComponent(module), { headers: { Authorization: 'Bearer ' + token } }),
+  saveMarketplaceBuyerProfile: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/buyer-profile/mine', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  revokeMarketplaceBuyerProfileConsent: (token: string) => request<any>('/marketplace/buyer-profile/mine/revoke-cross-module-consent', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({}) }),
+  marketplaceListingViewCounts: () => request<any>('/marketplace/views/last-hour'),
+  recordMarketplaceListingView: (id: string, sessionKey: string) => request<any>('/marketplace/listings/' + encodeURIComponent(id) + '/views', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionKey }) }),
+  marketplaceListingViewCount: (id: string) => request<any>('/marketplace/listings/' + encodeURIComponent(id) + '/views'),
+  marketplaceListingQuestions: (id: string) => request<any[]>('/marketplace/listings/' + encodeURIComponent(id) + '/questions'),
+  marketplaceMyListingQuestions: (id: string, token: string) => request<any[]>('/marketplace/listings/' + encodeURIComponent(id) + '/questions/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  createMarketplaceListingQuestion: (id: string, data: { question: string; questionType: string }, token: string) => request<any>('/marketplace/listings/' + encodeURIComponent(id) + '/questions', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  answerMarketplaceListingQuestion: (listingId: string, questionId: string, answer: string, token: string) => request<any>('/marketplace/listings/' + encodeURIComponent(listingId) + '/questions/' + encodeURIComponent(questionId) + '/answer', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) }),
+  marketplaceCommercePolicy: () => request<any>('/marketplace/commerce-policy'),
+  marketplacePublicFeatureFlags: () => request<any[]>('/marketplace/features/public'),
+  marketplaceFeatureFlags: (token: string) => request<any[]>('/marketplace/features', { headers: { Authorization: 'Bearer ' + token } }),
+  updateMarketplaceFeatureFlag: (key: string, enabled: boolean, reason: string, token: string, configuration?: Record<string, unknown>) => request<any>('/marketplace/features/' + encodeURIComponent(key), { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled, reason, ...(configuration ? { configuration } : {}) }) }),
+  marketplaceHistory: (token: string) => request<any>('/marketplace/history/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceSettlementStatement: (token: string) => request<any>('/marketplace/settlements/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceTaxProfiles: (token: string) => request<any[]>('/marketplace/tax-profiles', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceSellerProfile: (token: string) => request<any>('/marketplace/profile/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplacePublicSellerProfile: (id: string) => request<any>('/marketplace/sellers/' + encodeURIComponent(id) + '/profile'),
+  marketplaceSellerProfileVisibilityPolicy: (token: string) => request<any>('/marketplace/seller-profile-visibility', { headers: { Authorization: 'Bearer ' + token } }),
+  updateMarketplaceSellerProfileVisibilityPolicy: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/seller-profile-visibility', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  updateMarketplaceSellerProfile: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/profile/mine', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  marketplaceFavorites: (token: string) => request<any[]>('/marketplace/favorites/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  addMarketplaceFavorite: (listingId: string, token: string) => request<any>('/marketplace/listings/' + encodeURIComponent(listingId) + '/favorite', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }),
+  removeMarketplaceFavorite: (listingId: string, token: string) => request<any>('/marketplace/listings/' + encodeURIComponent(listingId) + '/favorite', { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceMessages: (token: string) => request<any[]>('/marketplace/messages/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  sendMarketplaceMessage: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  readMarketplaceMessage: (id: string, token: string) => request<any>('/marketplace/messages/' + encodeURIComponent(id) + '/read', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceOpenRFQs: (token: string) => request<any[]>('/marketplace/rfqs/open', { headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceMyRFQs: (token: string) => request<any[]>('/marketplace/rfqs/mine', { headers: { Authorization: 'Bearer ' + token } }),
+  createMarketplaceRFQ: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/rfqs', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  respondMarketplaceRFQ: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/rfqs/' + encodeURIComponent(id) + '/responses', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  decideMarketplaceRFQResponse: (id: string, responseId: string, status: 'ACCEPTED'|'REJECTED', reason: string, token: string) => request<any>('/marketplace/rfqs/' + encodeURIComponent(id) + '/responses/' + encodeURIComponent(responseId) + '/decision', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ status, reason }) }),
+  cancelMarketplaceRFQ: (id: string, reason: string, token: string) => request<any>('/marketplace/rfqs/' + encodeURIComponent(id) + '/cancel', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }),
+
+  createMarketplaceTaxProfile: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/tax-profiles', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  approveMarketplaceTaxProfile: (id: string, reviewReference: string, token: string) => request<any>('/marketplace/tax-profiles/' + encodeURIComponent(id) + '/approve', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewReference }) }),
+  retireMarketplaceTaxProfile: (id: string, reason: string, token: string) => request<any>('/marketplace/tax-profiles/' + encodeURIComponent(id) + '/retire', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }),
+
+  marketplacePayoutHolds: (token: string) => request<any[]>('/marketplace/settlements/holds', { headers: { Authorization: 'Bearer ' + token } }),
+  createMarketplacePayoutHold: (orderId: string, reason: string, token: string, expiresAt?: string) => request<any>('/marketplace/settlements/orders/' + encodeURIComponent(orderId) + '/holds', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason, expiresAt }) }),
+  releaseMarketplacePayoutHold: (id: string, reason: string, token: string) => request<any>('/marketplace/settlements/holds/' + encodeURIComponent(id) + '/release', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }),
+  runMarketplaceReconciliation: (token: string) => request<any>('/marketplace/settlements/reconciliation/run', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }),
+  marketplaceReconciliationRuns: (token: string) => request<any[]>('/marketplace/settlements/reconciliation', { headers: { Authorization: 'Bearer ' + token } }),
+
+  createMarketplaceTrustCase: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/trust/cases', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  marketplaceTrustCases: (token: string) => request<any[]>('/marketplace/trust/cases', { headers: { Authorization: 'Bearer ' + token } }),
+  resolveMarketplaceTrustCase: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/trust/cases/' + id + '/resolve', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  marketplaceRestrictions: (token: string) => request<any[]>('/marketplace/trust/restrictions', { headers: { Authorization: 'Bearer ' + token } }),
+  revokeMarketplaceRestriction: (id: string, reason: string, token: string) => request<any>('/marketplace/trust/restrictions/' + id + '/revoke', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }),
+  marketplaceReviewQueue: (token: string) => request<any[]>('/marketplace/reviews/moderation/queue', { headers: { Authorization: 'Bearer ' + token } }),
+  moderateMarketplaceReview: (id: string, status: 'PUBLISHED' | 'REJECTED' | 'HIDDEN', token: string) => request<any>('/marketplace/reviews/' + id + '/moderate', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }),
+  createMarketplaceReview: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/orders/' + id + '/reviews', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  respondMarketplaceReview: (id: string, response: string, token: string) => request<any>('/marketplace/reviews/' + id + '/response', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ response }) }),
+  updateMarketplaceCommercePolicy: (data: Record<string, unknown>, token: string) => request<any>('/marketplace/commerce-policy', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+
+  uploadMarketplaceMedia: async (file: File, kind: 'images' | 'videos', token: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    const response = await fetch(API_BASE_URL + '/marketplace/media/' + kind, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body })
+    const data: any = await response.json().catch(() => null)
+    if (!response.ok) {
+      const message = typeof data?.message === 'string' ? data.message : Array.isArray(data?.message) ? data.message.join(', ') : 'Marketplace media upload failed.'
+      const error = new ApiError(message, response.status, data)
+      reportAppError(error, 'api')
+      throw error
+    }
+    return data as { id: string; mediaType: 'image' | 'video'; mimeType: string; sizeBytes: number; url: string }
+  },
+
+  createMarketplaceSandboxRefund: (id: string, data: { idempotencyKey: string; amount: string; reason: string }, token: string) => request<any>('/marketplace/orders/' + id + '/payments/sandbox-refunds', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  createMarketplaceSandboxChargeback: (id: string, data: { idempotencyKey: string; amount: string; reason: string; evidenceUrls?: string[] }, token: string) => request<any>('/marketplace/orders/' + id + '/chargebacks/sandbox', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+  submitMarketplaceSandboxChargebackEvidence: (id: string, evidenceUrls: string[], token: string) => request<any>('/marketplace/chargebacks/sandbox/' + encodeURIComponent(id) + '/evidence', {
+    method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ evidenceUrls }),
+  }),
+
+  createMarketplaceSandboxPaymentIntent: (id: string, idempotencyKey: string, token: string) => request<any>('/marketplace/orders/' + id + '/payments/sandbox-intent', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ idempotencyKey }),
+  }),
+
+  marketplaceQuote: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/listings/' + id + '/quote', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  createMarketplaceOrder: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/listings/' + id + '/orders', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  updateMarketplaceDelivery: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/orders/' + id + '/delivery', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  confirmMarketplaceDelivery: (id: string, token: string) => request<any>('/marketplace/orders/' + id + '/confirm-delivery', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({}) }),
+
+  counterOfferMarketplaceOrder: (id: string, data: Record<string, unknown>, token: string) => request<any>('/marketplace/orders/' + id + '/counter-offer', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+
+  marketplaceOrderAction: (id: string, action: 'accept' | 'reject' | 'cancel' | 'complete' | 'confirm-price', data: Record<string, unknown>, token: string) => request<any>('/marketplace/orders/' + id + '/' + action, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
 
   marketplaceMine: (token: string) =>
     request<any[]>('/marketplace/listings/mine', {
@@ -832,9 +976,81 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
+  notifications: (token: string, filters?: { type?: string; severity?: 'INFO' | 'SUCCESS' | 'WARNING' | 'CRITICAL'; unreadOnly?: boolean; limit?: number }) => {
+    const params = new URLSearchParams()
+    if (filters?.type) params.set('type', filters.type)
+    if (filters?.severity) params.set('severity', filters.severity)
+    if (filters?.unreadOnly) params.set('unreadOnly', 'true')
+    if (filters?.limit) params.set('limit', String(filters.limit))
+    const query = params.toString()
+    return request<any[]>('/notifications' + (query ? '?' + query : ''), { headers: { Authorization: 'Bearer ' + token } })
+  },
+  notificationUnreadCount: (token: string) => request<{ unreadCount: number }>('/notifications/unread-count', { headers: { Authorization: 'Bearer ' + token } }),
+  markNotificationRead: (id: string, token: string) => request<any>('/notifications/' + id + '/read', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token } }),
+  markAllNotificationsRead: (token: string) => request<{ markedRead: number }>('/notifications/read-all', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }),
+  messagingIntegrations: (token: string) => request<any>('/notifications/messaging-integrations', { headers: { Authorization: 'Bearer ' + token } }),
+  connectArattaiMessaging: (body: { accessToken: string; displayName?: string }, token: string) => request<any>('/notifications/messaging-integrations/arattai/connect', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  disconnectMessagingProvider: (provider: string, token: string) => request<any>('/notifications/messaging-integrations/' + encodeURIComponent(provider), { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } }),
+  messagingRecipientConsents: (token: string) => request<any[]>('/notifications/messaging-integrations/arattai/consents', { headers: { Authorization: 'Bearer ' + token } }),
+  recordMessagingRecipientConsent: (body: { phoneNumber: string; confirmed: boolean; source: string; purpose?: string; note?: string }, token: string) => request<any>('/notifications/messaging-integrations/arattai/consents', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  revokeMessagingRecipientConsent: (id: string, token: string) => request<any>('/notifications/messaging-integrations/arattai/consents/' + encodeURIComponent(id), { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } }),
+  sendArattaiTestPromotion: (body: { phoneNumber: string; templateId: string; language?: string; variables?: Record<string, string> }, token: string) => request<any>('/notifications/messaging-integrations/arattai/test-promotion', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  sendArattaiTransactional: (body: { consentId: string; templateId: string; language?: string; variables?: Record<string, string> }, token: string) => request<any>('/notifications/messaging-integrations/arattai/transactional', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  sendArattaiPromotion: (body: { consentId: string; templateId: string; language?: string; variables?: Record<string, string> }, token: string) => request<any>('/notifications/messaging-integrations/arattai/promotional', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+
+  reportsOverview: (token: string, filters?: { farmId?: string; fromDate?: string; toDate?: string }) => {
+    const params = new URLSearchParams()
+    if (filters?.farmId) params.set('farmId', filters.farmId)
+    if (filters?.fromDate) params.set('fromDate', filters.fromDate)
+    if (filters?.toDate) params.set('toDate', filters.toDate)
+    const query = params.toString()
+    return request<any>('/reports/overview' + (query ? '?' + query : ''), { headers: { Authorization: 'Bearer ' + token } })
+  },
+
+  financeRecords: (token: string) => request<any[]>('/finance/records', { headers: { Authorization: 'Bearer ' + token } }),
+  createFinanceRecord: (data: Record<string, unknown>, token: string) => request<any>('/finance/records', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  updateFinanceRecord: (id: string, data: Record<string, unknown>, token: string) => request<any>('/finance/records/' + id, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  archiveFinanceRecord: (id: string, token: string) => request<any>('/finance/records/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } }),
+
+  inventoryItems: (token: string) => request<any[]>('/inventory/items', { headers: { Authorization: 'Bearer ' + token } }),
+
+  createInventoryItem: (data: Record<string, unknown>, token: string) => request<any>('/inventory/items', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  updateInventoryItem: (id: string, data: Record<string, unknown>, token: string) => request<any>('/inventory/items/' + id, {
+    method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  archiveInventoryItem: (id: string, token: string) => request<any>('/inventory/items/' + id, {
+    method: 'DELETE', headers: { Authorization: 'Bearer ' + token },
+  }),
+
+  recordInventoryTransaction: (id: string, data: Record<string, unknown>, token: string) => request<any>('/inventory/items/' + id + '/transactions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }),
+
+  inventoryHistory: (id: string, token: string) => request<any[]>('/inventory/items/' + id + '/transactions', {
+    headers: { Authorization: 'Bearer ' + token },
+  }),
+
+  livestockRecords: (id: string, token: string) => request<any[]>('/livestock/' + id + '/records', { headers: { Authorization: 'Bearer ' + token } }),
+  createLivestockRecord: (id: string, data: Record<string, unknown>, token: string) => request<any>('/livestock/' + id + '/records', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+
   livestock: (token: string) =>
     request<any[]>('/livestock', {
       headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  archivedLivestock: (token: string) =>
+    request<any[]>('/livestock/archived', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  restoreLivestock: (id: string, token: string) =>
+    request<any>('/livestock/' + id + '/restore', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
     }),
 
   createLivestock: (data: Record<string, unknown>, token: string) =>
@@ -1121,6 +1337,17 @@ export const api = {
       },
     ),
 
+  archivedFarmAssets: (farmId: string, token: string) =>
+    request(`/farms/${farmId}/assets/archived`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  restoreFarmAsset: (farmId: string, assetId: string, token: string) =>
+    request(`/farms/${farmId}/assets/${assetId}/restore`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
   addFarmRecord: (
     farmId: string,
     data: RecordData,
@@ -1137,11 +1364,47 @@ export const api = {
       },
     ),
 
+  translateIntake: (
+    data: { sourceText: string; sourceLanguage: string },
+    token: string,
+  ) =>
+    request<{
+      sourceText: string
+      sourceLanguage: string
+      englishTranslation: string
+      confidence: number | null
+      confidenceThreshold: number
+      confidenceMethod: string
+      belowConfidenceThreshold: boolean
+      numericMismatch: boolean
+      unitMismatch: boolean
+      plantingActionMismatch: boolean
+      reviewNotes: string[]
+      providerId: string
+      modelId: string
+      modelVersion: string
+      generatedAt: string
+      requiresUserReview: true
+      requiresUserConfirmation: true
+      saved: false
+    }>(
+      '/intake/translate',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body: JSON.stringify(data),
+      },
+    ),
+
   createIntake: (
     data: {
       farmId: string
       inputMethod: string
       content: string
+      originalContent?: string
+      originalLanguage?: string
+      englishTranslation?: string
+      translationConfirmed?: boolean
     },
     token: string,
   ) =>

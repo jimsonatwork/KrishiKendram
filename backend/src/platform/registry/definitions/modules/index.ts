@@ -21,4 +21,25 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
     name: 'Marketplace',
     lifecycle: 'ACTIVE',
   },
+  {
+    id: 'inventory',
+    name: 'Inventory',
+    lifecycle: 'ACTIVE',
+  },
+  {
+    id: 'finance',
+    name: 'Finance',
+    lifecycle: 'ACTIVE',
+  },
+  {
+    id: 'notifications',
+    name: 'Notifications',
+    lifecycle: 'ACTIVE',
+  },
+  {
+    id: 'reports',
+    name: 'Reports & Analytics',
+    lifecycle: 'ACTIVE',
+    dependencies: ['farms', 'livestock', 'marketplace', 'inventory', 'finance'],
+  },
 ];

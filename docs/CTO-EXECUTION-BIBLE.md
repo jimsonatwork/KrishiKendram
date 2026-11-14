@@ -339,7 +339,7 @@ This avoids giving a reassuring but fabricated completion date.
 
 ## 13. Execution Position
 
-**Current position: V0.3 — FARM LIFECYCLE INTEGRATION**
+**Current position: Core-stack acceptance closure — Admin/Roles/Permissions registry reconciliation**
 
 UsersService Field Policy migration is complete for the current implementation segment.
 
@@ -1557,3 +1557,725 @@ See docs/AI-TOOLCHAIN-ADOPTION-REVIEW.md for the full candidate matrix and secur
 5. Only then extend governed multi-field AI application through each module's own authorized service/API; keep provider benchmark, Indic ASR/TTS and weather as separate gated tasks.
 
 For each workstream, require service tests, build, authorization/audit checks and a frontend/runtime acceptance result. Do not mark a module COMPLETE because its backend service or route exists. Preserve `.cto-backup/` and the existing untracked handoff/status notes; stage only reviewed source, tests and this tracked execution record.
+
+
+## 2026-10-16 — Bilingual AI Intake enforcement and module regression
+
+- The frontend contract carries originalContent, originalLanguage, englishTranslation and translationConfirmed; English text is used as its own English representation.
+- Backend CreateIntakeDto validates the optional bilingual fields. IntakeService enforces non-English confirmation server-side before calling the extractor and records the bilingual pair, status, input method and timestamp in the existing FarmRecord JSON.
+- This is a provenance/persistence increment, not automatic translation. The current UI explicitly requires manual review/entry of the English meaning for non-English transcripts; do not represent it as a completed translation model.
+- Verification on 2026-10-16 22:27:40 IST: frontend production build PASS; focused Intake/Livestock/Marketplace tests 3 suites / 32 tests PASS; /api/v1/health HTTP 200; git diff --check PASS. Backend build has no reported errors and is being separately rechecked.
+- Remaining closure gates: integrate a replaceable, locally deployable translation provider under the central AI registry; confidence/deviation detection must ask a focused question and block material writes until resolved; run authenticated browser tests and assert actual Crop and FarmRecord rows; finish seller/buyer Marketplace lifecycle and Livestock CRUD/history acceptance before marking either module COMPLETE.
+
+
+## 2026-10-16 — Livestock archive recovery and Marketplace resource selection
+
+- Livestock UI now supports editing, ownership-history inspection and restore of archived livestock. GET /livestock/archived resolves the latest OWNER relationship including its ended record, so archive/restore does not require hard deletion or discarding provenance.
+- Marketplace create-listing UX now derives resource choices from the farmer's owned crop/livestock records and assets attached to their accessible farms; archived assets are excluded. The backend remains authoritative for ownership and registry validation.
+- Final focused verification: Intake/Livestock/Marketplace 3 suites / 33 tests PASS; backend build PASS; frontend TypeScript/Vite production build PASS; API health HTTP 200; frontend HTTP 200; git diff --check PASS.
+- Remaining: authenticated browser acceptance for archive/restore, ownership history, and seller listing lifecycle; buyer inquiry/transaction workflows are not implemented by these UI changes. Keep module acceptance PARTIAL until all module gates pass.
+
+
+## 2026-10-17 — Ollama native-store and live-provider verification
+
+The managed local Ollama runtime is version 0.40.3 and is reachable at 127.0.0.1:11434 with cloud disabled. The runtime launcher now defaults to the native WSL model store at /home/jj/.local/share/krishikendram/ollama-models, while preserving the KK_AI_OLLAMA_MODELS_DIR override. The original D: model store remains intact as a recovery copy. The copied store contains all three installed Qwen models, and all three model manifests match the source SHA-256 hashes.
+
+Live provider smoke test passed through OllamaTextGenerationProvider using qwen3:1.7b and its recorded digest. A warm synthetic request returned OK in 1.83 seconds, with 0.011 seconds model load, 1.647 seconds prompt evaluation, and 0.133 seconds generation. A separate cold load still took about 45.93 seconds; cold-start latency remains open. The response remains a proposal requiring canonical validation and user confirmation.
+
+The current active model remains qwen3:1.7b. Qwen3.5 0.8B remains selected for evaluation and Qwen3.5 2B remains a linked installed candidate; neither is production-approved. The read-only preflight found eight benchmark cases and no blockers, but the full benchmark was not run because it intentionally unloads/reloads the model and is gated to a maintenance window. No cloud fallback, production promotion, database mutation, or Docker volume change occurred.
+
+Verification: Ollama model inventory returned all three models; API health at /api/v1/health and UI health at port 4000 returned HTTP 200; focused provider/registry/text-generation tests passed 3 suites and 21 tests; shell syntax and git diff checks passed. Mocked Voice Agent E2E passed 12 of 12 tests; authenticated live-browser acceptance, multilingual translation/confidence handling, and candidate benchmark remain outstanding.
+
+
+## 2026-10-17 - Local Intake translation implementation (2026-10-17T17:37:28+05:30)
+- Added authenticated local Intake translation via the governed TextGenerationService; no cloud fallback and no direct database write.
+- Output confidence is explicitly uncalibrated. A 0.85 review threshold, visible-number check, multilingual acre/hectare check, and planting-action preservation check flag likely material drift; detected drift caps confidence at 0.5. Explicit user review and confirmation remain mandatory.
+- Focused tests pass: 3 suites / 19 tests; backend and frontend builds pass; mocked translation UI E2E passes 1/1. Route is registered; unauthenticated POST returns 401. Authenticated live-backend browser acceptance remains open.
+- Live Telugu smoke demonstrated remaining model-quality limitations: it returned 'I have 2 acres of rice' and omitted the planting action. The action guard caught it. A warm request took about 15 seconds; a later request under startup/model contention took about 87 seconds.
+- Model remains evaluation-only. Do not promote based on this smoke. Multilingual quality benchmarks and authenticated browser acceptance remain open.
+
+
+## 2026-10-17 - Cross-module regression sweep (2026-10-17T17:42:55+05:30)
+- Cross-module regression sweep passed: 7 suites / 57 tests across Intake, Livestock, Marketplace, Ollama provider and AI model-link registry. Backend and frontend builds pass; mocked Intake translation UI E2E passes 1/1.
+- Local translation still requires human review: a live Telugu smoke omitted the planting action, which the new guard caught. Model remains evaluation-only; language quality, cold latency and authenticated browser acceptance remain open.
+
+## 2026-10-17 — Central Registry, Administration Parity and Inclusive Marketplace Requirements
+
+### Non-negotiable architecture contract
+- Every module field, validation rule, category/option set, required-field policy, and configurable workflow must originate from the central Registry or versioned central configuration files. DTO validation may reject malformed transport input early, but must not become a second source of business truth. All create/update/import/AI/image/voice/API paths must pass the same registry validation and authorization policies before persistence.
+- Modules must be attachable, enableable, suspendable, upgradeable, and detachable through authorized configuration rather than hard-coded UI switches. Dependency checks, data-retention/export rules, compatibility checks, migration status, audit trail, and recovery/rollback gates are mandatory. Detach must not silently delete module data.
+- God Mode is the ultimate governance surface. Super Admin must receive the operational approvals, module lifecycle/configuration, validation-policy, user/profile, marketplace moderation, upgrade and implementation controls needed to operate the platform, except explicitly platform-root-only destructive/security actions. Admin receives a configurable, auditable delegated subset. Capability enforcement is server-side; hiding a button is not authorization.
+- Maintain parity by defining capabilities once and presenting role-scoped actions in Admin, Super Admin and God Mode. Every approval records requester, reviewer, decision, reason, timestamps, before/after state, and linked evidence where applicable. Self-approval and separation-of-duties conflicts must be blocked for sensitive actions.
+
+### Inclusive user and seller profiles
+- A marketplace seller must be a registered user. A listing may use a generic title/name and need not be linked to a pre-existing crop, livestock or farm asset. When a listing claims to represent a managed farm resource, retain the resource relationship and ownership/authorization checks.
+- Expand user profiles for individuals, farmers, producer groups/FPOs, cooperatives, businesses, traders, service providers, buyers and other legitimate participant types. Support optional public display name, organization/business name, profile photo, biography, languages, location at appropriate granularity, contact preferences, seller/buyer roles, verification state and relevant credentials. Optional means optional; do not make digital literacy, email, or a formal business identity a prerequisite for a basic farmer listing. Private contact data must not be exposed by public listing APIs.
+
+### Marketplace requirements
+- Registry-controlled categories and field definitions; image-supported listings; optional links to the seller's crop/livestock/asset/farm history; explicit active/published state; owner profile preview; safe listing/order lifecycle; moderation/approval controls for authorized Admin+ roles; and complete audit/history.
+- Public browse filters must support category, newest/today, yesterday, day before yesterday, week-wise, and currently active listings. Define date boundaries in the application timezone and return stable newest-first ordering. Avoid treating all time periods as separate hard-coded modules; expose a reusable period filter.
+- Photos must be stored through an approved upload/storage path with content-type/size validation and safe access rules; do not persist temporary browser object URLs. Listing images are user-submitted content and must not bypass moderation or privacy policy.
+- A seller may optionally expose crop/livestock lifecycle information when authorized. Only share the selected, approved, non-sensitive fields and evidence; do not reveal unrelated farm data, private contact details, or other users' records. Clearly distinguish seller-entered claims from verified records.
+
+### Acceptance gates
+1. Registry definitions drive field presence, validation, category options and server validation across all write paths.
+2. Admin, Super Admin and God Mode capabilities are parity-reviewed against the central permission/capability matrix, with explicit root-only exceptions.
+3. Module lifecycle changes are audited, dependency-aware, reversible where possible, and preserve historical data.
+4. Marketplace supports generic user-owned listings and resource-linked listings, category/date/active filters, persisted images, privacy-safe seller profiles and explicit lifecycle sharing.
+5. Unit, integration, authorization, migration, build and browser end-to-end tests pass before a requirement is called complete.
+
+## Marketplace Commerce Platform Scope — 2026-10-17
+
+KrishiKendram Marketplace is a multi-sided agriculture commerce workflow, not a simple classified-listing page. It must provide buyer and seller workspaces, listing lifecycle and sold history, per-unit and bulk pricing, offers and price agreement, rich media/social links, orders, fulfilment, payment-provider adapters, seller reputation and privacy-safe traceability.
+
+### Core commerce capabilities
+- Seller: create/edit/draft/publish/pause/archive listings; stock and availability; unit, pack and bulk prices; minimum order quantity; offers received; order processing; sold/completed history; sales summaries; repeat customers.
+- Buyer: discover/search/filter, compare, save, enquire, request quotes, place quantity orders, make price offers, track order state, message sellers, review completed transactions, and report disputes.
+- Negotiation: buyer offer and seller accepted/agreed price are separately persisted. Future counteroffer flow must be a state machine with actor permissions, expiry, immutable history and audit; never silently overwrite the original listing price.
+- Rich content: multiple images, video URLs, external social/catalogue/Drive links. Outbound links use HTTPS validation and safe target attributes. Embed only official/publicly embeddable content. Do not bypass Drive permissions or scrape private content.
+- Fulfilment: pickup/delivery, shipment tracking adapters, receipts, cancellation/returns/disputes, payment adapters and settlement reconciliation. Payment webhooks require signature verification and idempotency. Do not store payment credentials.
+- Agriculture-native: batch/harvest availability, grade/variety/origin evidence, farm-service and equipment rental, RFQ/wholesale, FPO/co-op pooled supply, recurring orders and optional seller-consented crop/livestock lifecycle evidence.
+- Inclusion: low-literacy voice/photo/video intake, automatic language detection, local/open-source provider adapters, draft translation, quantity/unit/grade extraction with confidence and explicit seller confirmation. AI must not publish, set prices, accept offers, transact, or expose private records without explicit confirmation.
+
+### Architecture and technology review
+- Existing NestJS/Prisma Registry remains the authoritative business model and validation layer. Do not create a second source of truth for crops, livestock, stock or orders.
+- Evaluate reusable multi-vendor patterns from MercurJS/Medusa (https://github.com/mercurjs/mercur) for vendor workflows, offers, commissions and payouts; do not adopt a parallel commerce database without a compatibility and migration review.
+- Evaluate OpenShip conversational commerce and MCP patterns (https://github.com/openshiporg/marketplace) as a future AI-assisted discovery interface; authenticated KrishiKendram APIs and authorization remain authoritative.
+- Implement media through a storage adapter: S3-compatible object storage for durable deployments, local storage for development, generated object keys and metadata in PostgreSQL. Add file-size/type limits and a content-scanning policy before upload is considered production-ready.
+- Keep social/video/Drive integrations adapter-based. Public links are supported first; API/OAuth integrations require explicit user consent and provider-specific permission scopes.
+- Price suggestions must include source, market/region, timestamp, unit normalization and uncertainty; they are advisory, not automatic price writes.
+
+## 2026-10-17 — Marketplace financial, trust and governance requirements
+See `docs/MARKETPLACE-COMMERCE-GOVERNANCE-ROADMAP.md` for the detailed scope and release gates. Marketplace transactions must disclose buyer fees, seller commission, applicable tax lines, delivery/payment costs, gross/net settlement and rounding before confirmation; retain immutable versioned snapshots and use decimal-safe ledger amounts. Tax policy must be jurisdiction/product-aware and reviewed by qualified advisers; do not hardcode legal rates. Add payment adapter security, idempotency, refunds, disputes and reconciliation before live deductions. Add buyer and seller purchase/sales history, mutual verified-transaction reviews/comments, caution indicators, evidence-backed scoped restrictions, appeals and audited blacklist/reinstatement. Admin, Super Admin and God Mode need one Registry-backed feature catalogue with server-enforced capabilities, dependencies, rollout, audit and rollback. Disabling a feature must preserve history and refunds. Technology options must be continually evaluated against cost, license, security, self-hosting, data residency, farmer usability and migration risk.
+
+
+# Marketplace Commerce, Trust, Payment and Feature-Governance Execution Contract
+
+Updated: 2026-10-17 23:51:39 IST
+
+## Marketplace Commerce, Trust, Financial Controls and Feature Governance — 2026-10-18
+
+Updated: 2026-10-17 23:51:39 IST
+
+## Product objective
+
+Marketplace is a governed agricultural commerce workflow, not merely a listings page. It supports discovery, offers, transparent deal terms, fulfilment, transaction history, reviews, disputes, trust decisions and eventual payment/settlement. Each capability is independently feature-controlled without erasing historical records.
+
+## 1. Listing-to-deal flow
+
+Seller creates a generic or resource-linked listing; Registry validates fields; ownership, authorization and restrictions are checked; seller publishes; buyer browses and requests a quote; quote snapshots quantity, unit price, buyer fee, seller commission, tax status, buyer total, estimated seller net, currency and policy version; buyer submits order; seller accepts/rejects/proposes another price; changed price requires buyer confirmation; parties fulfil; completion updates tracked stock atomically; both parties can submit a verified review; history is retained.
+
+## 2. Fee and tax policy
+
+Buyer platform fee and seller commission are separate, configurable, versioned basis-point policies. Show subtotal, buyer fee, tax, configured shipping/payment costs, discounts, buyer payable total, seller gross, commission, seller net estimate, currency, rounding and quote time/expiry. Never invent statutory rates. Tax must eventually be jurisdiction/product/category/seller-type aware with effective dates, exemptions, invoice/credit-note references and qualified review. Until reviewed configuration exists, mark REVIEW_REQUIRED and keep the quote provisional; collect no money.
+
+## 3. Payment, ledger and settlement
+
+After provider selection, create payment intent against an immutable order quote; verify signed webhooks; use idempotency and replay protection; post balanced immutable ledger entries; track authorization/capture/failure/refund/partial refund/chargeback/payout; reconcile provider statements; calculate settlement after disclosed fees/tax/adjustments; support payout holds and disputes. Never store raw payment credentials or claim money moved without provider and ledger evidence.
+
+## 4. Buyer and seller histories
+
+Buyer view: orders, status timeline, seller, quantity, saved quote, offer/counter-offer, completion, invoices/receipts when available, refunds/disputes and review. Seller view: purchases and sales separately, listing, buyer under privacy rules, gross, commission, tax, net estimate, payment state, refunds, settlement/payout references and export. Historical quote snapshots are immutable; net is only an estimate until payment and reconciliation are live.
+
+## 5. Reports, evidence and dispute workflow
+
+Buyer or seller can report listing/transaction using controlled categories (fraud, misrepresentation, non-delivery, quality, harassment, payment dispute, safety, other), description and bounded evidence links. Transaction reports require participation; derive the counterparty server-side. Flow: OPEN → UNDER_REVIEW → RESOLVED or DISMISSED. Preserve reporter, target, case, evidence references, reviewer, timestamps, rationale and audit. Private evidence never appears on public profiles. Appeals are linked cases and should be independently reviewed where feasible.
+
+## 6. Caution ratings and scoped restrictions
+
+Caution is an evidence-backed risk signal, not a public accusation or automatic guilt. Separate scopes: CAUTION, LISTING_CREATE, ORDER_CREATE, MARKETPLACE_ALL. Every restriction needs reason, case/evidence, actor, start, optional expiry, status and appeal path. Expired restrictions cease to block actions; revocation is audited. Restrict only necessary Marketplace capabilities, preserve history and appeals, and never erase records. AI may flag patterns but cannot autonomously blacklist or permanently ban.
+
+## 7. Verified reviews and comments
+
+Only a participant in a completed order can review the counterparty, once per order. Reviews start PENDING; only PUBLISHED reviews are public. Preserve moderation history. Seller response is bounded and auditable and cannot rewrite the review. Provide abuse/report/appeal paths and show rating context/sample size.
+
+## 8. Admin, Super Admin and God Mode
+
+Admin handles assigned queues and routine cases within delegated permissions. Super Admin controls approved policy, escalations, scoped restrictions, moderation and feature configuration. God Mode has ultimate override and includes every operational approval available to Super Admin. Decisions require server authorization, actor, reason, before/after audit, effective time and safe reversibility. Do not infer God Mode from UI labels.
+
+## 9. Feature switchboard and dependencies
+
+Registry-backed feature catalogue: stable ID, owner, description, default/enabled state, role scope, dependencies, risk, rollout, version, last actor/time, approval and rollback plan. Features include listings, offers, buyer fees, seller commission, tax display, payments, refunds, settlement, reviews, comments, evidence, caution, reports, restrictions, appeals, history export, verification, media links, bulk pricing, delivery, RFQ and AI. Turning a feature off must not erase orders, evidence, invoices, ledger, audit or appeal rights. Drain in-flight payment/refund flows before disabling dependencies.
+
+## 10. Continuous technology evaluation
+
+Review open-source commerce engines, payment/tax adapters, object storage, identity/verification, fraud, agricultural market feeds, messaging, logistics, accessibility and low-bandwidth/offline support. Score licence, self-hosting, cost, data residency, Indian farmer usability, language support, API maturity, lock-in, maintenance, security, observability, recovery and exit strategy. Prototype behind adapters/feature flags; test failure/security; document decision, owner and date. No provider is trusted solely on an AI recommendation.
+
+## 11. Acceptance and safety gates
+
+No live deduction without reviewed fee/tax policy, explicit disclosure/consent, provider integration, signed webhook verification, idempotent ledger, refund/reconciliation tests, incident playbook and legal/accounting review. No permanent blacklist without documented evidence, authorized decision, notice and appeal. Protect private evidence. Test role boundaries, counterparty verification, expiry, concurrent stock, policy versions, webhook replay, partial refunds, appeals, feature dependencies and audit completeness.
+
+## 12. Current implementation boundary
+
+Implemented: versioned fee/commission policy, provisional quote breakdown, immutable quote snapshot, buyer confirmation of seller-changed price, transaction-verified reviews and moderation, trust-case/restriction persistence and endpoints, restriction checks on listing creation/publication and order creation, and buyer/seller history summary API. UI for trust queues/appeals, independent appeal review, feature switchboard integration, Registry resource definitions, media upload, provider payment, ledger, refunds and payouts remain follow-on work; never describe a planned adapter as live.
+
+## End-to-end execution flow
+
+1) Configure/review policy → 2) seller drafts/publishes after Registry, authorization and trust checks → 3) buyer requests versioned quote → 4) buyer places order → 5) seller accepts/rejects/proposes price → 6) buyer confirms changed price → 7) parties fulfil → 8) completion updates stock/order → 9) approved payment adapter captures/reconciles money → 10) histories/settlement show verified facts → 11) parties review/report → 12) authorized moderator investigates and records scoped expiring decision → 13) affected party appeals → 14) audit and metrics feed continuous evaluation.
+
+
+## Marketplace implementation checkpoint — 2026-10-18 00:09:58 IST
+
+### Implemented in code
+
+H2
+
+### Commerce quote and policy
+
+Buyer fee and seller commission are independent feature-gated quote lines. Quotes use integer minor-unit rounding, versioned policy snapshots, tax review state, buyer total and seller net estimate. A seller-proposed price change requires explicit buyer confirmation before ACCEPTED.
+
+### Trust reports and appeal
+
+Authenticated case intake supports controlled categories, bounded evidence URLs, listing/order association, server-derived transaction counterparty, case status and audit. Appeals are linked to a decided parent case; target users can see a redacted decided-case entry and appeal without exposing the reporter evidence. Appeal decisions are rejected when attempted by the original decision-maker.
+
+### Caution and restrictions
+
+Restrictions have separate CAUTION, LISTING_CREATE, ORDER_CREATE and MARKETPLACE_ALL scopes, case/evidence linkage, actor attribution and expiry. All new restrictions must expire within 1–365 days. Active restrictions are enforced at listing creation/publication and order creation; admins can review and revoke with a reason. Caution records do not automatically block transactions.
+
+### Reviews and history
+
+Only participants in completed orders can submit one review each; reviews start pending moderation. Authorized moderation is audited, and a review recipient can post a bounded, audited response after publication. Buyer purchase and seller sales summaries expose counts and completed quote totals with an explicit note that settlement remains estimated.
+
+### Feature switchboard and payment foundation
+
+Added persistent versioned feature flags, default catalogue, dependency checks, risk tiers, mandatory reason and audit; Admin can change non-critical flags, critical flags require Super Admin/God Mode authority. Listing/order/offer/review/report/history routes and financial quote lines respect flags. Added payment and ledger persistence models plus an intentionally disabled provider adapter contract. No live payment, deduction, refund or payout is active.
+
+### Central Registry
+
+Added Registry field definitions and resources for marketplace feature flags, trust cases and restrictions; trust category and feature-state writes use Registry validation.
+
+### Still open / safety boundary
+
+Provider selection and signed webhook implementation, idempotent posting of balanced ledger entries, payment intent/capture, refunds/chargebacks, reconciliation, seller payout/settlement, jurisdiction-aware reviewed tax configuration, persistent media upload, deeper Registry validation for every trust field, public caution presentation policy, authenticated browser E2E and dedicated appeal/moderation screens beyond the Marketplace panels remain due. Do not collect money until payment/tax/legal/security/reconciliation gates pass.
+
+This checkpoint supersedes earlier statements that the feature switchboard and trust UI were still only planned. The payment adapter contract and ledger schema are foundations only; provider-backed movement of money is not live.
+
+
+## Marketplace final validation addendum — 2026-10-18 00:23:48 IST
+
+Public feature-state API now drives UI visibility for listings, orders, reviews, reports and history. Public listings suppress sellers with active Marketplace-wide restrictions and expose only the moderated, unexpired caution rating/expiry without exposing evidence. Seller-side restriction checks also protect quote/order endpoints against stale direct requests. Admin cannot change tax settings; tax edits require Super Admin/God Mode and the UI preserves the configured review reference.
+
+
+## Marketplace wholesale minimum quantity — 2026-10-18
+
+Marketplace listings now support an optional minOrderQuantity in the listing unit. Registry field marketplaceListingMinimumOrderQuantity is the canonical validation source. Both quote and order creation reject requests below the seller threshold server-side; the frontend displays the minimum and validates before submission. Existing listings remain valid because the field is nullable. The additive migration is 20261018113000_marketplace_minimum_order_quantity; never reset the database to apply it.
+
+
+## Marketplace negotiation loop — 2026-10-18
+Marketplace negotiation supports iterative buyer counter-offers after a seller proposes a revised unit price. The authenticated buyer can counter from PRICE_CONFIRMATION_REQUIRED; the order returns to PENDING for the seller's next response. The service re-calculates the quote, persists the current policy version and pricing snapshot, records an audit event with negotiation context, and notifies the seller. Backend feature enforcement is authoritative; the UI only exposes the action when offers are enabled. No payment is initiated.
+
+## Marketplace delivery and receipt workflow — 2026-10-18
+
+Accepted Marketplace orders now support seller-maintained delivery status, carrier, tracking number, HTTPS tracking URL and estimated delivery date. Seller updates are authorized against the order seller, Registry-validated, transition-checked, audited and notify the buyer. Only the buyer may confirm receipt after dispatch/in-transit; if tracking has started, seller completion is blocked until buyer confirmation. The Registry-backed marketplace.delivery feature depends on marketplace.orders. No carrier-rate or label-purchase integration is implied.
+
+## Marketplace media upload and storage — 2026-10-18
+
+Authenticated Marketplace media upload supports JPEG/PNG/WebP/AVIF images up to 15 MiB and MP4/WebM videos up to 100 MiB. Temporary files are stored outside the public path with randomized names; file signatures are checked before moving to UUID-based final paths. Uploads require listing-create authorization, pass restriction and marketplace.media_uploads feature checks, and are audited. Internal uploaded paths are accepted by listing DTO/Registry validation and resolved to the API origin in the UI. Storage defaults to backend/uploads/marketplace and can be relocated with KK_MARKETPLACE_MEDIA_DIR. Git ignores uploaded media. This is a local-disk adapter, not yet a malware-scanned/object-storage/retention-complete production media service.
+
+## Marketplace wholesale price tiers — 2026-10-18
+
+Marketplace listings support up to 12 quantity-based wholesale tiers (minimum quantity and unit price). Central Registry fields validate tier quantities and prices; the service requires strictly increasing unique thresholds. Quote and order creation select the best eligible tier, but buyer offers remain a distinct negotiation price and the order retains its applicable listed/tier unit price. The marketplace.wholesale_pricing feature flag governs server quote behavior and UI visibility. Migration: 20261018120500_marketplace_wholesale_price_tiers.
+
+## 11. Wholesale price tiers (implemented slice - 2026-10-18)
+- Sellers can configure up to 12 quantity-based unit-price tiers using the compact minimum-quantity:unit-price format, for example 10:100, 25:90.
+- The central Registry validates each minimum quantity and unit price; thresholds must be positive, unique, and strictly increasing after normalization.
+- Quote and order creation choose the highest eligible tier for the requested quantity. A buyer's explicit offer remains a negotiation offer and does not silently replace the listed tier price.
+- The effective unit price is saved with the order and quote snapshot so transaction history remains stable if the seller edits future listing tiers.
+- The Registry-backed marketplace.wholesale_pricing feature switch gates tier configuration and display. Turning it off preserves stored tier data and existing orders.
+
+## 12. Signed payment sandbox (implemented slice - 2026-10-18)
+- The separate Registry-backed marketplace.payment_sandbox feature is disabled by default and requires Super Admin/God Mode approval. It does not turn on live provider payments.
+- Sandbox intent creation requires KK_MARKETPLACE_PAYMENT_MODE=sandbox, a sandbox webhook secret of at least 32 characters, a buyer-owned accepted order, a saved quote, and an idempotency key. The response explicitly states that no money is collected or transferred.
+- Webhooks verify HMAC-SHA256 against the exact raw request bytes using constant-time signature comparison. Events are persisted with a unique provider/event ID key and payload hash; exact replay is idempotent and event-ID reuse with a changed payload is rejected.
+- The allowed simulation state path is CREATED -> AUTHORIZED -> CAPTURED or FAILED; terminal states cannot be replayed into a new state. Amount and currency must exactly match the immutable payment intent, and capture is rejected if the order is no longer accepted.
+- A simulated capture writes two equal-and-opposite append-only ledger entries (PAYMENT_CLEARING debit and BUYER_FUNDS_HELD credit) with deterministic idempotency keys. This is test accounting only, not movement of funds.
+- Live payment-provider linking, refunds/chargebacks, payout/settlement, tax remittance and real collection remain disabled until provider, security, legal/accounting, reconciliation and end-to-end review gates pass.
+
+## 13. Next release gates
+1. Implement jurisdiction/product/category-aware tax profiles with effective dates and reviewed policy references; never hardcode tax law or infer jurisdiction from unverified input.
+2. Implement sandbox refunds/chargeback state, idempotency, ledger reversals, payout holds and reconciliation; keep real money movement disabled.
+3. Complete authenticated browser E2E across listing -> tiered quote -> offer/counter-offer -> accepted order -> sandbox intent -> signed event -> delivery -> completion -> review/dispute.
+4. Complete formal caution notice/appeal UX, media retention/scanning and a documented Admin/Super Admin/God Mode capability matrix.
+5. Run full regression, backend/frontend production builds, schema/migration checks and runtime health smoke checks.
+
+## Marketplace sandbox payment simulation — 2026-10-18
+
+The Marketplace has a sandbox-only payment intent and webhook flow. Payment intents require an accepted order owned by the buyer, an idempotency key, a saved immutable quote snapshot, and the critical marketplace.payment_sandbox flag. The server also requires KK_MARKETPLACE_PAYMENT_MODE=sandbox and a webhook secret of at least 32 characters; the flag defaults OFF. Webhooks verify HMAC-SHA256 over raw request bytes with timing-safe comparison, reject event-id reuse with changed payloads, match amount/currency, enforce status transitions and write balanced equal-value debit/credit ledger entries for simulated CAPTURED events. Every event is audited. This is accounting simulation only: no real funds move and live payment, refund, payout, reconciliation and tax-remittance paths remain disabled.
+
+## 14. Sandbox refunds and balanced reversals (implemented slice - 2026-10-18)
+- Sandbox refunds are a separate feature flag, disabled by default and dependent on sandbox payment simulation. They require an accepted/completed buyer-owned order and an already captured sandbox payment.
+- Each refund uses a stable idempotency key, immutable amount/currency/reason, and a unique sandbox refund identifier. Requested plus successful refunds reserve against the captured amount; an over-refund is rejected before persistence.
+- Refund outcomes are accepted only through a signed HMAC-SHA256 webhook over exact raw bytes. Event IDs share the unique provider-event replay store and payload hash, so identical events are idempotent and changed-payload re-use is rejected.
+- Only REQUESTED -> SUCCEEDED or FAILED is allowed. A successful simulated refund appends two equal entries reversing the original capture (BUYER_FUNDS_HELD debit and PAYMENT_CLEARING credit), with a refund-specific unique key and audit record.
+- The UI shows sandbox payment/refund history and lets the buyer request a partial or full simulated refund when the feature is enabled. A signed sandbox outcome is still required to mark it successful. No funds are moved.
+- Provider-backed refunds, chargebacks, dispute evidence/deadlines, payout holds, settlement and reconciliation remain disabled. These need a real provider adapter, verified signed events, legal/accounting review and end-to-end reconciliation before any live enablement.
+
+
+
+### Marketplace settlement and reconciliation controls (2026-10-18)
+- Seller-scoped statements report per-order gross, commission, net estimate, sandbox capture/refund totals, active payout holds and explicit NOT_PAID_OUT status.
+- Super Admin/God Mode can create/release payout-hold governance records for orders with captured-payment records, with reason, bounded optional expiry and audit. This does not hold or release funds.
+- Super Admin/God Mode can run persisted ledger reconciliation reports covering debit/credit totals by currency, invalid amounts/directions, captured payments missing ledger pairs, successful refunds missing reversal pairs, and exceptions. Runs are audited and never move money.
+- Jurisdiction-aware tax profiles remain drafts until qualified-review reference approval by Super Admin/God Mode; matching requires jurisdiction, category and effective date. Historical order quote snapshots remain immutable.
+- Release gate remains closed for real payment capture/refund, tax remittance and payout until provider integration, signed/idempotent webhooks, dispute/chargeback handling, reconciliation and qualified legal/accounting review pass authenticated end-to-end tests.
+
+
+### Marketplace seller profiles, saved listings, messaging and bulk RFQs (2026-10-18)
+- Seller profiles support display name, bio, coarse region, contact preference and explicit public-phone consent. Public responses redact phone unless showPhone is true; soft-deleted users are not exposed.
+- Favorites are private per user and removed by status transition rather than hard deletion.
+- Buyer/seller messages are participant-scoped, tied to a listing or order, length-bounded, and auditable. Listing inquiry routing requires the published seller; seller replies require an existing inquiry. Order messages can only go to the other transaction participant.
+- Bulk RFQs support category, quantity/unit, target price, region, needed-by date, seller quotations, validity, buyer accept/reject decisions and cancellation. RFQ award is not an order and cannot move money.
+- Central Registry now includes resource/capability definitions and field definitions for seller profiles, favorites, messages, RFQs and RFQ responses; feature flags control favorites, messaging and RFQs without deleting history.
+- Additive migration 20261018140000_marketplace_profiles_favorites_messages_rfqs creates the new tables and restrictive foreign keys. Do not reset or delete existing data.
+- Remaining release gates: authenticated E2E against migrated DB, complete regression suite, UI feature-toggle smoke, message/profile privacy checks, and live provider/compliance work remains disabled.
+
+
+### Regression and migration checkpoint — 2026-10-18 13:22 IST
+- [x] Prisma deploy applied all three pending Marketplace migrations: reviewed tax profiles, settlement/reconciliation controls, and seller profiles/favorites/messages/RFQs. No database or Docker volume reset.
+- [x] Full backend regression passed: 65 suites, 620 tests.
+- [x] Backend production build passed after Registry resource exports, seller profile privacy redaction and RFQ/message validation updates.
+- [ ] Final frontend production build and Marketplace Playwright journey are running/remaining; then verify live API/UI health and git diff check.
+- [ ] Existing DB history has a pre-existing applied migration named 20261004160000_god_mode_authority_tier that is absent from the local migrations directory. Do not erase or rewrite that history; it did not prevent the three additive Marketplace migrations from deploying.
+
+
+### Final Marketplace verification checkpoint — 2026-10-18 13:30 IST
+- [x] Full backend regression: 65 suites / 620 tests passed.
+- [x] Backend production build passed.
+- [x] Marketplace Playwright journey passed: profile privacy presentation, seller listing, favorites save, private buyer-to-seller message, bulk RFQ submission and settlement transparency.
+- [x] E2E caught and fixed a native HTML number-step issue for fractional RFQ quantities; quantity and minimum-order inputs now allow decimal values.
+- [x] Corrected additive migrations applied successfully; no database volume reset.
+- [ ] Final frontend production build, live service restart/health smoke, diff check and final runtime verification.
+
+
+### Final completed verification — 2026-10-18 13:36 IST
+- [x] Backend production build passed after RFQ quote-expiry enforcement.
+- [x] Frontend TypeScript/Vite production build passed after fractional quantity and quote-expiry UI updates. Existing non-blocking main chunk warning remains at approximately 516 KB minified.
+- [x] Full backend regression: 65 suites, 621 tests passed.
+- [x] Marketplace Playwright journey: 1 passed, covering seller profile/privacy presentation, listing, save/remove favorite, private message, RFQ submission and statement-only settlement.
+- [x] Prisma applied tax profile, settlement/reconciliation, and seller profile/favorites/messages/RFQ migrations. No volume reset or data deletion.
+- [x] User-level backend/frontend services restarted and active. Runtime smoke: API health, Marketplace categories, public feature flags, commerce policy and UI all HTTP 200. Protected profile/RFQ/settlement endpoints return expected HTTP 401 without a token.
+- [x] git diff --check passed; no commit/push performed.
+- [ ] Remaining external release gates only: real payment-provider implementation, real refunds/chargebacks/payouts, tax/legal/accounting review, object-storage production hardening and fully authenticated end-to-end testing with real roles.
+- [ ] Preserve the pre-existing database history discrepancy: applied migration 20261004160000_god_mode_authority_tier is absent from the local migration directory. Do not rewrite migration history or reset the database.
+
+
+
+
+### Final verification checkpoint — 2026-10-18 14:09 IST
+- [x] Full frontend Playwright suite passed: 15 tests, zero failures, including the new core farm journey, multilingual intake translation, Marketplace buyer/seller workflow and Voice Agent workflows. The core journey timeout was raised to 60 seconds because parallel browser load made its 30-second default too tight; the complete rerun passed.
+- [x] Full backend regression passed: 65 suites and 621 tests, zero failures.
+- [x] Backend Nest build and frontend TypeScript/Vite production build completed successfully. Existing non-blocking frontend main bundle warning remains at 516.45 kB minified.
+- [x] Prisma migration status: 48 migrations found; database schema is up to date. Existing note about the applied 20261004160000_god_mode_authority_tier history entry remains preserved; do not reset or rewrite migration history.
+- [x] Runtime smoke after builds: API health, Marketplace categories, commerce policy, public feature flags and frontend root returned HTTP 200. Protected Marketplace profile endpoint returned expected HTTP 401 without a token.
+- [x] git diff --check passed. Existing implementation changes remain uncommitted; no commit/push and no destructive database or Docker-volume operations.
+- [ ] Remaining external/release gates: real payment provider, real refunds/chargebacks/payouts, qualified tax/legal/accounting review, production object-storage hardening, and fully authenticated E2E with real roles. Live money movement and tax remittance remain disabled.
+- [ ] Next implementation focus: continue core-module workflows in sequence and prioritize confirmed gaps; do not drift into AI-only work or micro-management.
+
+
+
+### Marketplace trust hardening — 2026-10-18 14:12 IST
+- [x] Added explicit permanent Marketplace-wide blacklist support to trust-case resolution. An Admin/Super Admin can leave duration blank only for MARKETPLACE_ALL; narrower restrictions and caution ratings require a 1–365 day expiry.
+- [x] Marketplace UI now explains permanent versus temporary duration, labels a no-expiry restriction as a permanent blacklist, and exposes reason-required manual revocation.
+- [x] Active Marketplace-wide restrictions continue to hide the seller's published listings from public discovery and block Marketplace actions. No account or listing data is hard-deleted.
+- [x] MarketplaceService unit suite passed: 55 tests, including new permanent-blacklist and expiry-policy regressions. Dedicated Admin browser journey passed, covering apply, persistent active state and reasoned revocation.
+- [x] Backend Nest build passed after service changes; frontend TypeScript/Vite build passed after UI changes; git diff --check passed.
+- [ ] Final release gates remain real payment/refund/chargeback/payout provider integration, qualified tax/legal/accounting review, production object-storage hardening, and authenticated E2E with real roles. Live money movement and tax remittance remain disabled.
+
+
+
+### Final runtime verification — 2026-10-18 14:23 IST
+- [x] Full frontend Playwright suite passed: 16 tests, zero failures, including core farm workflows, multilingual Intake, Marketplace buyer/seller flows, permanent blacklist apply/revoke, and Voice Agent journeys.
+- [x] Full backend regression after permanent-blacklist implementation passed: 65 suites and 623 tests, zero failures. The focused MarketplaceService suite passed 55 tests.
+- [x] Backend production build passed after the service change. Frontend TypeScript/Vite production build passed after the Marketplace trust UI change; the existing non-blocking 516.45 kB main chunk warning remains.
+- [x] Prisma reports 48 migrations and an up-to-date database schema.
+- [x] Restarted the supervised backend and frontend services; both are active. Runtime smoke: API health, Marketplace categories, commerce policy, public feature flags and UI returned HTTP 200; protected Marketplace profile returned expected HTTP 401 without a token.
+- [x] PMD DOCX package and XML are valid; permanent blacklist governance details are included in the PMD, CTO Bible, Blueprint, Marketplace roadmap and timestamped execution plan.
+- [x] git diff --check passed. No commit/push, database reset, Docker volume deletion or hard deletion of user/listing data.
+- [ ] Remaining release gates: real payment/refund/chargeback/payout provider, qualified tax/legal/accounting review, production object-storage hardening, and fully authenticated E2E using real roles. Live money movement and tax remittance remain disabled.
+- [ ] Continue core modules in sequence and address confirmed workflow gaps rather than diverting back into AI-only work.
+
+
+## 13. Marketplace parent workspace: Inventory and Finance submodules (2026-10-18)
+- Marketplace is the parent commercial workspace. Its visible submodules are Marketplace operations, Inventory, and Finance; Inventory and Finance are no longer independent farmer sidebar destinations.
+- Legacy /app/inventory and /app/finance routes redirect to /app/marketplace?workspace=inventory and /app/marketplace?workspace=finance so saved links remain usable.
+- The central Registry represents Inventory and Finance with parentId=marketplace. Parent hierarchy is distinct from operational dependencies and is covered by a registry invariant test.
+- Sellers can create a listing linked to a farm-owned inventory item. Backend ownership checks, active-item checks and available-stock limits are authoritative; the listing quantity cannot exceed on-hand stock at creation.
+- On completion of a stock-linked Marketplace order, the same database transaction decrements the inventory item, writes a STOCK_OUT InventoryTransaction with order reference and before/after quantities, records an audit event, and raises the existing low-stock notification when crossing the reorder threshold. The Marketplace listing quantity is decremented in the same transaction.
+- Existing farm-scoped permissions, soft archive, stock movement history and the original inventory data remain in place. Marketplace loads inventory choices best-effort so lack of inventory read permission does not break the public Marketplace page.
+- Regression coverage includes linked stock decrement and ledger creation plus rejection of listing quantity above available stock. The full backend regression passed 65 suites and 626 tests; the focused MarketplaceService suite now has 57 tests, and the central Registry suite passed 44 tests including parent integrity. Backend and frontend production builds passed. The dedicated Marketplace browser journey passed, covering permanent blacklist apply/revoke, Inventory/Finance tabs, legacy route redirect, and creating a stock-linked inventory listing; the full browser suite is running for final cross-module regression.
+- Finance is presented inside the same Marketplace workspace. Existing buyer/seller order history, itemized provisional quotes, statement-only settlements, payout holds and reconciliation reports remain distinct from the farm income/expense ledger. Do not auto-book an order as cash income or move money until payment capture is verified and the accounting mapping is approved.
+- Release gates remain real provider-backed payments, refunds/chargebacks/payouts, qualified tax/legal/accounting review, durable media security, and authenticated end-to-end checks with real roles. Sandbox payment/refund flows must never be represented as real money movement.
+
+
+## Marketplace finance workspace consolidation — 2026-10-18
+- [x] Moved buyer/seller order history, seller settlement statement, ledger reconciliation, payout-hold review/release, jurisdiction-aware tax profiles and Marketplace fee/tax policy controls into the Finance submodule alongside the farm income/expense ledger.
+- [x] Marketplace tab remains focused on listing discovery/creation, seller profile, buyer/seller communication, RFQs, orders and trust governance. Finance uses the same existing APIs and records; no parallel ledger or duplicate transaction data was introduced.
+- [x] Updated Marketplace journey tests to navigate to Finance for settlement transparency and return to Marketplace for buyer/seller interactions. Dedicated tests verify that the Finance workspace shows settlement, history and tax/policy controls.
+- [x] Full backend regression passed 65 suites / 626 tests. Backend production build passed. Frontend production build passed. Full frontend Playwright suite passed 16 tests before Finance workspace consolidation; the two affected Marketplace browser journeys passed after consolidation.
+- [x] Permanent Marketplace-wide blacklist, inventory-backed listing, stock-out ledger, low-stock alert, audit trail, Finance navigation and legacy redirects are covered by backend and browser regressions.
+- [ ] External production release gates remain real payment/refund/chargeback/payout provider integration, qualified tax/legal/accounting approval, production media/object-storage hardening and authenticated end-to-end verification with real roles. Live money movement remains disabled.
+
+
+## Order dispute workflow (implemented local workflow)
+- Buyers and sellers can open an explicit DISPUTE against an order after the seller has acted on it. A dispute must reference the order; the server verifies the reporter is a participant and derives the counterparty from the order rather than trusting client-supplied identity.
+- Disputes use the existing persistent, audited Marketplace trust-case queue, keep evidence links private to authorized reviewers, and support review, resolution/dismissal, and the existing caution/restriction governance where warranted.
+- Admin/Super Admin can separately record payout holds only when a captured payment record exists. Holds and reconciliation remain statement/governance records, not actual fund movement.
+- UI explicitly states that an internal dispute is not a payment-provider chargeback and does not move funds. Provider-backed chargebacks, evidence deadlines, external arbitration, real settlement/payout, and compliance review remain production gates.
+
+
+## Reports & Analytics module (implemented backend workflow)
+- The Reports screen reads a single authenticated backend overview endpoint instead of independently aggregating six client-side API calls. The API composes existing farm, crop, livestock, inventory, finance, and current-user Marketplace services; it does not write or mutate domain records.
+- Farm filtering is checked against the farms returned for the authenticated user. Unknown or foreign farm identifiers are not disclosed. Inclusive from/to date filters are checked by the central Registry, must be real calendar dates, and reject reversed ranges.
+- The Registry defines the reports module, farmReport resource, and reusable farm/date filter fields. The API uses existing module service authorization, returns an as-of timestamp, and reports optional-source failures as warnings while preserving other authorized sections. If farm access cannot be verified for a requested farm filter, the report fails closed.
+- Farm summaries include crop and livestock counts, inventory counts and reorder-level alerts, and recorded income/expense/net by currency. Currency totals are never added across currencies and no exchange rate is invented. Marketplace counts are limited to the current seller and are not falsely attributed to a farm.
+- CSV export includes farm summaries, filtered financial detail, the generation timestamp, filters, and data-scope notes. Reports are read-only and are not bank balances, audited accounts, tax advice, or statutory filings.
+
+
+## Notifications & Alerts module (in-app event governance)
+- Notifications are persisted in-app events scoped to the authenticated user. The API supports bounded listing, type/severity/unread filters, unread count, mark-one-read and mark-all-read. Every list/count/update query includes the authenticated user ID.
+- Severity is INFO, SUCCESS, WARNING or CRITICAL. Events include their producing module, a stable per-user deduplication key and a logical expiry timestamp. The default retention window is 180 days; expired alerts are hidden, not hard-deleted.
+- A shared transaction-safe writer is used by Inventory low-stock events, Marketplace order/delivery/counter-offer events and Livestock follow-up scheduling. A compound unique key plus createMany(skipDuplicates) prevents duplicate event rows without aborting the originating transaction.
+- Registry definitions cover notification fields and list filters. Query limits are bounded to 1–100. Links are restricted to internal /app/ routes; external or unsafe hrefs are suppressed.
+- The browser UI exposes severity, event type and unread-only filters, severity styling, refresh, per-item read and mark-all-read. When unread-only is active, read items disappear from the visible list immediately.
+- External SMS/email/push delivery is intentionally separate from persisted in-app notifications and remains a plug-in integration. Notifications do not hard-delete history.
+
+### 18 Oct 2026 — User lifecycle restore governance
+
+- PENDING_DELETE is a reversible, auditable lifecycle state; it is not hard deletion.
+- Normal user updates must not transition a PENDING_DELETE account to ACTIVE or DELETED. Reactivation must use POST /users/:id/restore, with a transactional status re-check, ACTIVE status, cleared deletion-request flags, user-history entry and AuditEvent actor attribution.
+- The admin Users UI exposes Restore only for PENDING_DELETE rows and restricts status editing for those rows, directing operators to the explicit restore action.
+- Focused UsersService regression rejects direct reactivation and stale restore attempts. The Playwright lifecycle journey covers user creation, explicit restore and activity/relationship empty states.
+- The Users product module remains PARTIAL overall until the full regression, builds, runtime checks and CBA promotion complete.
+
+### 18 Oct 2026 — Authorization registry reconciliation visibility
+
+- The persisted permission matrix remains a read-only operational surface; the backend Authorization service remains the sole decision engine.
+- The backend already exposes registry reconciliation and unit tests for declared, missing, covered and stale permission entries. The Permissions UI previously did not call that endpoint, so operators could not see drift from the canonical Registry.
+- The Permissions page now loads the persisted matrix and reconciliation independently, displays declared/persisted/covered/missing/stale counts, and lists missing declarations and stale persisted resource permissions. A reconciliation failure is shown separately and does not hide the persisted matrix.
+- No role mutation or second authorization engine was introduced. The frontend uses the existing typed API adapter and backend reconciliation result.
+- Acceptance evidence: frontend production build and the Super Admin Playwright reconciliation journey pass; full regression and CBA promotion remain required before closure.
+
+
+## 18 Oct 2026 — Farm lifecycle acceptance hardening
+
+- Farm update and FarmRecord creation now fail closed when the parent farm is archived. The composite transaction-aware FarmRecord writer used by Intake repeats the active-farm predicate inside the transaction, so an archive occurring after outer authorization cannot leave new records attached to an archived farm.
+- Farm restore now atomically claims only rows whose deletedAt is still non-null. The service creates the new active OWNER relationship and RESTORE audit record only when exactly one archived row was claimed; stale/concurrent restore requests do not create duplicate relationship or audit history.
+- The Farms UI now reloads immediately when switching between active and archived lists. The shared useLiveRefresh hook intentionally remains unchanged; the page handles its filter-state transition explicitly.
+- Regression coverage includes archived-farm update denial, direct record denial, transaction-aware Intake record denial, successful restore with relationship/audit, and a failed stale/concurrent restore with no relationship/audit side effects.
+- Verification on isolated C worktree: FarmsService 45/45; full backend regression 66 suites / 644 tests; backend Nest build exit 0; frontend production build exit 0; authenticated archive/restore Playwright journey 1/1; full frontend Playwright suite 19/19.
+- No schema migration, database reset, hard deletion, payment integration, or change to central Registry/AuthorizationService policy was introduced. Existing migration-history notes remain untouched.
+
+## Farm Assets — archived-parent and temporal integrity gate (2026-10-18)
+- Farm Assets are governed child resources: no new asset, update, removal, custody change, lease start/end, ownership transfer, split, or merge may mutate a farm after that parent farm is archived.
+- Every composite write re-checks Farm.deletedAt IS NULL inside its database transaction. An archive racing with a write must cause the entire write to fail, including relationship changes, movement/lineage/evidence rows, and audit records.
+- Pre-authorization context includes the parent farm's archive state and fails closed before protected resource mutation. Do not expose archived parent state through a different error path that leaks protected asset details.
+- Historical movement, evidence, relationship and lineage reads remain governed by normal authorization; archiving a parent does not erase history.
+- Split/merge must preserve positive quantities, common units, ownership consistency, temporal ordering, source-quantity compare-and-swap, and atomic movement + lineage + audit creation.
+- The shared assertFarmActive transaction guard is the common enforcement point for asset write services. Extend it to any future asset mutation workflow rather than duplicating a partial check.
+
+
+## Farm Records — direct-write archive race closure (2026-10-18)
+- Direct FarmRecord creation and the transaction-aware Intake writer must both re-check Farm.deletedAt IS NULL inside the write transaction.
+- The direct endpoint's outer active-farm read and authorization check are not sufficient to close an archive race between authorization and persistence. Use the shared assertFarmActive guard before inserting the record.
+- If the parent was archived before the transaction acquired its write path, fail closed with no FarmRecord or CREATE audit row. Registry validation remains centralized and authorization remains ahead of protected payload validation.
+- Farm archive is not record deletion. Historical FarmRecords remain stored and readable under the normal authorization policy.
+
+## Crop — active-parent lifecycle integrity (2026-10-18)
+- All Crop creation routes, including direct CreateCropDto, direct Intake creation and transaction-aware Intake creation, must use the canonical CropsService boundary and re-check Farm.deletedAt IS NULL inside the transaction that writes the crop, temporal owner relationship and audit record.
+- Crop updates must re-check the active parent farm inside the update transaction; a farm archive racing with an update must roll back both Crop and audit mutations.
+- Crop restore is not allowed beneath an archived parent farm. Check parent archive state before authorization and again inside the restore transaction.
+- Historical crop reads remain available under normal authorization; parent archive must not erase crop, relationship or audit history. Keep Registry normalization and same-day duplicate behavior centralized in CropsService.
+
+## Marketplace chargeback closure — 2026-10-18
+The sandbox chargeback lifecycle is intentionally separate from real provider chargebacks. It requires the marketplace.chargebacks_sandbox feature flag (off by default), sandbox runtime mode, and a 32+ character webhook secret. Buyer requests are scoped to their own captured-payment order; seller evidence is scoped to the seller on that order and bounded by a seven-day deadline. Amount reservations include refunds and other chargebacks to prevent duplicate claims. Opening a case records an audited, non-monetary payout hold. Signed HMAC outcome events are raw-body verified and replay protected; a simulated loss creates balanced append-only ledger reversals and both outcomes release the simulated hold. The migration is additive; never reset the database or rewrite migration history. Real provider integration, legal/accounting review, production storage/media hardening and authenticated end-to-end verification remain explicit launch gates; never describe sandbox records as money movement.
+
+
+## 2026-10-27 — Cross-module Marketplace and Context Capture Architecture
+
+Canonical detailed requirements: `docs/KK-CROSS-MODULE-MARKETPLACE-AND-CONTEXT-ARCHITECTURE.md`. PMD is updated in the same change set. This decision supersedes the older Marketplace workspace note that made Inventory and Finance Marketplace children.
+
+### Non-negotiable product decisions
+- KrishiKendram is a multi-domain platform for people and organizations, not only farmers. One account can participate in many modules, organizations and contextual roles; roles never grant unrelated access.
+- Marketplace, Inventory and Finance are independent modules. Marketplace is a cross-domain discovery, commerce, services and exchange layer; Inventory owns stock/movements; Finance owns books/accounting mappings. Integration is optional, explicit, authorized and reversible. Disable one module without disabling or erasing the others.
+- Suppliers/providers need not be farmers. Example: a fertilizer supplier can publish through Marketplace and optionally use Inventory/Finance without any Farm/Crop record. Customers may be farmers, businesses, institutions or other providers.
+- Marketplace offering types include goods, digital products, professional services, rentals, bookings/events, subscriptions/contracts, RFQs/wholesale, public services/tenders, knowledge/training, jobs/expertise, donations/barter/community offers, logistics, testing, repair and storage.
+- Marketplace supports internal KK sharing and safe external links/sharing (WhatsApp, email, SMS, QR/native share) plus references to approved social/content URLs. Never promise external-platform publishing/import unless API access and permission exist. Public previews cannot leak member-only data.
+
+### Context-aware commerce
+- Every listing type/action declares Registry-backed context and eligibility requirements. A central Context & Eligibility Engine checks existing authorized facts and asks only for missing relevant details.
+- Progressive levels: (1) optional gentle prompt, (2) guided completion for context-dependent advice/quote/booking/service, (3) mandatory legal/safety/eligibility checks where applicable. Optional profile enrichment must not block unrelated activity.
+- Example: farmer without crop/land details selects fertilizer; KK asks intended crop, region, planting status and other relevant fields before tailored advice, then offers to create/update authoritative Farm/Crops records after confirmation. Do not fabricate answers; support voice/text/photo, “unknown”, defer and resumable drafts when safe. Regulated/high-risk items may require stricter gates.
+- Persist confirmed facts in their owning module; link transactions by stable references. Record provenance (user-confirmed, document-verified, partner, AI-extracted, inferred, imported, unknown), confidence, source, timestamp and correction history. AI never silently turns an inference into a verified fact or overwrites canonical data.
+- Keep original-language wording/transcript separate from translation/normalization, with language, confidence and correction metadata. Explain why data is requested, where stored, who may access it, purpose and whether optional. Order fulfilment does not automatically authorize research, advertising, manufacturer or government reuse.
+
+### Integration map and governance
+- Identity/Organizations ↔ all modules; Marketplace ↔ Inventory (stock reservation/decrement/returns), Finance (quotes/receipts/settlement references), Farms/Crops/Livestock (authorized intended-use context), Education, Health/Veterinary, Government, Logistics/Storage, Labs/Research, Community/NGOs, Notifications/Activity/History, Reports/Analytics, AI Companion, Documents/Media and Search/Discovery.
+- Integrations use typed contracts/events, source/target authorization, idempotency, audit correlation and clear failure handling. Events never bypass domain APIs; private records are never indexed or shared by default.
+- Admin, Super Admin and God Mode use one Registry-backed policy/feature catalogue with dependencies, rollout, audit and rollback. Server authorization is mandatory. Turning a feature off blocks new use but preserves history and required dispute/refund/audit paths.
+- Existing commercial guardrails remain: immutable quote/fee/tax snapshots, decimal-safe money, append-only ledger, payment-provider verification, scoped buyer/seller histories, evidence-based restrictions/appeals and no live money movement until provider/security/legal/accounting/authenticated E2E gates pass.
+
+### Delivery sequence and evidence gate
+1. Update PMD, Bible, Blueprint, Marketplace roadmap and execution plan (this checkpoint).
+2. Correct Registry module parentage and tests; retain independent routes and legacy redirects; do not reset DB or delete data.
+3. Implement Registry context policy + Context & Eligibility Engine, first on Marketplace listing/order flows.
+4. Rebuild Marketplace UI around cross-domain listing types, provider storefronts, type-aware discovery/actions, visibility and safe sharing while preserving current commerce/trust functionality.
+5. Add optional Inventory/Finance integration contracts, followed by Education, professional services, Government, Logistics, Labs/Research and Community integrations.
+6. Run backend/frontend builds, focused tests, full regression and authenticated browser/runtime tests. Only mark verified features complete with evidence; external payment, tax/legal, durable-media and real-role release gates stay explicit.
+
+### Architectural correction required
+Current Registry definitions have `parentId: 'marketplace'` for Inventory and Finance and MarketplacePage embeds their screens as tabs. This conflicts with the product decision. Remove those parent IDs and expose each module independently; Marketplace may link to them contextually. Keep legacy URLs working. Update the old 2026-10-18 Marketplace parent workspace note as historical/ superseded rather than silently treating it as current architecture.
+
+
+## Application refresh and form-state safety (2026-10-27)
+
+- Never refresh or reload the whole website on a polling timer. Background refresh must update data state only; it must not call `window.location.reload()` or remount the active page.
+- Live polling is opt-in, off by default, and configurable at 10, 15, or 30 seconds from a compact **Live data** checkbox beside the relevant list/table refresh action.
+- Polling must not run on window focus, tab visibility, or page-show events. Those events are not consent to refresh active work.
+- Keep list/table data refresh separate from editable form state. A refresh must preserve typed-but-unsaved values, selected filters, search text, pagination, expanded rows, and current edit sessions. Do not rehydrate editable forms from server state after initial load unless the user explicitly reloads/reset the form or a save succeeds.
+- Keep manual Refresh available. Core domain list pages must continue to load once on entry and reload when their explicit filters change; opting into live data adds interval refresh only.
+- Admin configuration and sensitive views should remain manual-refresh unless a narrowly scoped, table-only live refresh is explicitly needed.
+- Regression checks: live data defaults off; 10/15/30 seconds are the only offered intervals; filters and unsaved form values survive an interval; switching tabs does not trigger refresh; no full-page reload is introduced.
+### Marketplace seller-profile authorization (2026-10-27)
+- Seller-profile writes use the central marketplace/marketplaceSellerProfile/UPDATE authorization capability with OWN scope; the service retains the ownership check and audit trail.
+- Registry declarations alone do not grant a role access. backend/prisma/seed.ts explicitly reconciles the seller-profile OWN capability to authenticated account roles, because Marketplace supports buyers and sellers across account types.
+- This is additive role-permission reconciliation. It does not grant GLOBAL access or permit users to update another user's profile.
+### User Access Matrix (2026-10-27)
+- User administration exposes an opt-in User Access Matrix sourced from Registry capability declarations and persisted role/user-specific grants.
+- Matrix visibility is a global platform setting controllable by Admin, Super Admin, and SYSTEM_GOD authority. Changes require a reason and are audit logged.
+- The matrix lists declared module/resource/action/scope rows even when no grant exists. It distinguishes configured grants from contextual enforcement (ownership, farm relationships, module switches, account state and field policy); it must never imply a displayed grant guarantees every request.
+- Turning matrix visibility off hides the UI and the API refuses matrix reads; it does not change authorization grants.
+
+### 27 Oct 2026 — Seller profile visibility policy
+- Public seller-profile visibility defaults ON for every user when no explicit platform policy exists.
+- Admin/Super Admin/God Mode can set a global default and add ordered override rules. Within each rule, every non-empty selector must match: user IDs AND module IDs AND categories. Later matching rules win, enabling global, selected-user, selected-module, selected-category, and combined targeting.
+- Policy is persisted in the central SystemSetting store and every change requires an audit reason. Enforcement occurs in public seller-profile and Marketplace listing responses, not only in the UI.
+- Visibility policy never overrides seller consent for public phone display; phone remains redacted unless the seller explicitly enables showPhone. Owner's own profile remains accessible to its owner.
+
+### 2026-10-27 — User-scoped messaging integrations
+- Messaging connections are owned by one KK user and may never be shared implicitly across users. Provider tokens are encrypted server-side with AES-256-GCM; the 32-byte key is supplied only through the ignored backend environment variable KK_MESSAGING_ENCRYPTION_KEY, never source control or browser storage.
+- Arattai Business is the first implemented provider. Use its official REST API root https://business.arattai.in/api/v1, OAuth Bearer access token, and approved template IDs. Test promotions use POST /promotions/test; real promotions use POST /promotions. Operational messages use POST /transactions and require a separate active TRANSACTIONAL consent record.
+- Promotional delivery requires a per-sender, per-recipient active consent record. Store recipient phone encrypted, index with a sender-scoped SHA-256 digest, mask in UI, and support explicit revocation. Never bulk-send or treat an unverified phone as opt-in.
+- WhatsApp Business and Telegram are registered as provider slots only; their connection/auth/send adapters must be implemented and verified before claiming support.
+- Marketplace browse filters load the published listing collection and filter it in the UI by category and India-local publication day/week. Display the matched count and an explicit no-match state.
+
+
+### Inventory-owned Marketplace stock integration — 2026-10-27
+Marketplace no longer reads/writes InventoryItem or InventoryTransaction tables directly. Inventory exposes a seller-owned listing-source resolver (with Inventory READ authorization) and an internal Marketplace sale operation (with Inventory UPDATE authorization) that owns compare-and-update stock decrement, stock-out ledger, audit, and low-stock notifications. Marketplace invokes the sale operation inside its existing order transaction so stock, listing quantity/status, order state, and audit still commit or roll back together. Real provider payments/payouts remain disabled.
+
+
+### Registry-backed offering details and canonical source references — 2026-10-27
+The public `GET /api/v1/marketplace/offering-types` contract now drives create/edit form fields for all 12 offering types. Field keys, labels, types, enum choices, and requiredness come from `backend/src/platform/registry/definitions/marketplace-offering-definitions.ts`; individual detail fields are registered centrally and server-validated on create/update. Persisted details live in nullable `MarketplaceListing.offeringDetails` JSONB added by migration `20261027160000_marketplace_offering_details`. Buyers see saved details using Registry labels. Source module/entity references are derived from owned resource type/ID and client-supplied mismatches are rejected. The PMD DOCX, CTO Bible, architecture and commerce roadmap are being kept aligned with this implementation; existing listings remain compatible with null details.
+
+## Marketplace context capture — sanitization and participant boundary tests (2026-10-27)
+- Agricultural-input orders require the Registry-backed AGRI_INPUT_USAGE policy's crop and region fields before order creation; optional area/stage/purpose fields are accepted only from the policy allow-list, normalized before persistence, and stored with a USER_CONFIRMED checkout provenance snapshot.
+- Regression tests now assert that unknown context keys are not persisted, user-entered values are trimmed/normalized, the policy version and capture provenance are snapshotted, and the order creation audit identifies the buyer and created order.
+- Order history access is explicitly tested to query only orders where the caller is the buyer or seller, with authorization checked before reading.
+- Verification: MarketplaceService suite passed 65/65; full backend regression before these two additional tests passed 69 suites / 673 tests; backend and frontend production builds passed. The two browser cases that timed out during the full run passed in an isolated Marketplace rerun (3/3). See the 2026-10-27 execution plan for exact evidence and remaining manual/authenticated gates.
+- Optional consent-aware Farm/Crop linking is now implemented for agricultural-input orders. The buyer must explicitly consent; the backend validates active ownership and Crop/Farm consistency, stores optional foreign keys plus an ORDER_CONTEXT_ONLY consent snapshot on MarketplaceOrder, and never edits Farm/Crop records or creates them as an AI side effect. Automated create/update of authoritative records remains a separate future action.
+
+
+## Shop & Compare storefront (2026-10-27)
+
+- The new /app/shop route is a separate shopper-first storefront. Keep /app/marketplace intact as the existing seller listing, order, finance/inventory submodule and governance workspace.
+- The storefront provides search, category/type filters, price sorting, responsive product cards, product detail view, compare up to four listings, saved listings, a device-persisted cart and multi-item order-request submission through the existing Marketplace order API.
+- The storefront now loads batch unique-session counts for the previous hour onto product cards and refreshes an item count when its detail view opens. A cart line can carry an optional per-unit offer. A persistent Marketplace buyer profile records buyer type (farmer, business, commission agent, broker, household, input retailer, service provider, other), purchase purpose, business name, region, scale and crop interests. Cross-module use is OFF by default. The user must explicitly consent and select module targets. The authenticated buyer-profile context endpoint returns context only to a selected module when consent is active; Farms, Crops, Livestock, Inventory and Finance now show a consent-gated context notice when the user selected that module. Revocation clears active module targets while retaining the Marketplace profile; do not share with external parties or mutate authoritative Farm/Crop records as a side effect.
+- Anonymous listing-view counts use a browser session key hashed server-side, aggregate unique sessions over the last 60 minutes, and do not store IP addresses or account identity. Treat as approximate visits, not verified human users; apply retention/cleanup as volume grows.
+- Cart checkout currently creates existing order requests only. Real provider-backed payment, capture, refund, payout and tax collection remain disabled until provider/webhook, ledger, reconciliation, legal/tax and security review gates pass. The UI must not claim money has moved.
+
+
+## 2026-10-29 — Shop & Compare storefront release checkpoint
+
+- The shopper storefront remains a separate `/app/shop` template; preserve the existing `/app/marketplace` seller/order and governance workspace.
+- Catalog results are grouped chronologically (Today, Yesterday, Day before yesterday, Earlier this week, Older) and retain search, category/type filtering, and price/date sorting.
+- Product detail supports bounded product-video previews and seller/document links only for valid HTTP(S) URLs. Last-hour counts are anonymous session aggregates, not identified viewers.
+- Frontend production build passed after these UI changes; Shop & Compare Playwright test passed 1/1. The wider focused browser set passed 4/4; targeted backend Marketplace/Inventory/context tests passed 89/89 and Nest build passed.
+- Real payment checkout remains disabled. Order requests do not move money. Live payment, tax remittance, refunds/chargebacks, payouts and settlement remain blocked until provider/security/legal/accounting and authenticated real-role acceptance gates pass.
+
+## Canonical module-plan cross-check and Store experience standard — 2026-10-29 23:31:55 IST
+
+This standard is mandatory for new work and for every material change proposed in a chat, issue, roadmap, module plan or code review. The canonical module inventory is ; product intent and acceptance criteria belong in ; execution evidence, blockers, commands and resume position belong in this Bible and the timestamped execution plan. Keep all of them aligned. Do not invent a new module or divert to a deferred module when the request belongs to an existing core domain.
+
+### Required cross-check for every module plan/change
+1. Identify affected module(s), shared service(s), Registry contracts, data ownership and downstream consumers from the canonical inventory.
+2. Check central Registry field/resource/module definitions, shared field types/enums/defaults/requiredness/normalization/validation, capabilities, dependencies, lifecycle and feature flags before adding new definitions. Reuse or extend the canonical contract; do not duplicate rules in UI or domain-specific ad hoc lists.
+3. Check Authorization scope and field access, Admin/Super Admin/God Mode control exposure, server-side enforcement, feature-off behavior and dependency/rollback behavior.
+4. Check persistence/migrations, transactional invariants, audit actor attribution, History, Provenance, consent, privacy/retention, notifications and cross-module service/event contracts.
+5. Check UI states (loading/empty/error/disabled/denied/mobile/accessibility), API and DB integration, negative/security tests, authenticated role E2E, build/runtime and migration status.
+6. Update PMD acceptance requirements, this Bible, module roadmap, relevant domain architecture/governance docs, tests, and timestamped checkpoint when applicable. Update the status only to the level supported by evidence.
+7. Preserve existing changes and backups; run CBA review before commit/push. Never bypass migration discrepancies, claim external integration without verified adapter behavior, or treat a build/mock test as end-to-end acceptance.
+
+### Shop and Marketplace — customer trust and external content
+- Keep  as a shopper-first storefront and  as the seller/provider and governance workspace. Share contracts and services, not duplicated domain data.
+- Registry-driven controls must govern each feature's enabled state, risk level, limits, dependencies, rollout/effective dates, eligible roles, approval requirements and audit/rollback. Admin operates within delegated scope; Super Admin governs policy and approvals; God Mode retains ultimate override and recovery. UI visibility never substitutes for backend authorization. Turning a feature off blocks new use but preserves records, history, refunds/disputes and audit.
+- Product content supports either platform upload or an optional external URL/media reference so users can reduce storage use. Accept HTTPS links only, validate URL and allowed embed providers, protect against private-network/unsafe redirects and script injection, render a safe preview or an ordinary external link, and do not scrape login-protected content. Store source URL, provider, submitter, consent/rights declaration, validation state and timestamps. External deletion, changed content and access restrictions must degrade gracefully. Platform-hosted media requires size/type/signature checks, safe storage, access control, retention and future malware scanning/object-storage adapter gates.
+- Social product demos and reviews may link/embed from explicitly supported providers, subject to provider terms and safe embed allowlists. External ratings/reviews must be labelled as external and dated/source-attributed; never present them as verified KrishiKendram reviews. Do not download or mirror third-party media without rights/consent. Provide a direct-link fallback for blocked embeds and low-bandwidth users.
+- Supplier Q&A is a persistent, listing-linked workflow. Buyers can ask product/specification questions, request samples, or ask about bulk quantity/MOQ, lead time, delivery region and quotation validity. Suppliers answer through authenticated listing ownership. Store question/answer, actor, listing/version context, timestamps, moderation/report state, visibility, optional consented attachments and audit events. Notify participants. Q&A is not an order, quote acceptance or payment; converting a bulk enquiry to RFQ/offer/order requires a typed explicit action. Protect private contact details and moderate spam, unsafe links and abuse.
+- Keep a platform record of questions, supplier responses, RFQs, offers, order decisions, disputes and user-consented attachments for audit, customer support and authorized analytics. Do not claim to observe a negotiation, demo view, review, sample delivery or purchase that occurred only on an external site. Optional external contact/link-outs require consent and a clear notice that platform protection/evidence may not cover activity outside the platform. Where supported, allow the parties to attach receipts/evidence or mark externally completed outcomes with provenance, not as automatically verified facts.
+- Public trust indicators can include member-since month/year, verified completed purchase count, verified completed sales count, response rate/time, fulfilment/cancellation ratio and transaction-verified review summary when data quality permits. Counts must be calculated from authoritative records and clearly define their window and eligibility; exclude cancelled/test/duplicate orders and do not expose counterparties, private order details, exact spend, personal data or sensitive risk signals. Label self-reported versus verified information and show unavailable data as unavailable, not zero. Provide correction/report/appeal paths.
+- Buyer and seller protection includes clear itemized pre-commit quotes, evidence-backed dispute/refund/return workflows, delivery/receipt states, counterfeit/misrepresentation reporting, scoped and appealable restrictions, verified-transaction reviews, privacy controls, audit trails, fair notice and anti-retaliation moderation. Trust scores/risk models are advisory; no opaque score or AI signal may permanently blacklist an account without accountable review.
+- Store analytics use privacy-minimizing aggregate sessions and defined windows. A view count is approximate session activity, not a unique verified human or purchase intent. Do not retain raw IP addresses for storefront view counts. Explain which activity is platform-observed versus external.
+- Integrate Inventory for stock/reservations/movements, Finance for ledger/quotes/fees/tax/settlement, Users/Organizations for identity/profile and member tenure, Media for uploads/links, Notifications for events, Search for discovery, Authorization for access, Audit/History/Provenance for evidence, and Reports for authorized aggregate metrics. Domain services remain owners of their own data; cross-module writes use authorized service contracts/events, not direct table writes.
+- Feature switches and limits must be independently configurable for uploads, external links, social embeds, video previews, Q&A, sample requests, bulk/RFQ, public statistics, verified reviews, comments, favorites, comparison, recommendations, visitor analytics, messaging, delivery, disputes, fee/tax display, payment modes and moderation. Dependencies and safety-critical controls fail closed. Real payments, payouts, tax remittance and external-platform API integrations remain disabled until provider, security, legal/accounting and authenticated end-to-end gates pass.
+
+### Verification boundary
+A feature is not complete because it appears in PMD or a plan. Record evidence for Registry/authorization, persistence, service and UI, audit/history, tests, runtime and relevant role workflows. External providers and external user actions must be described as pending or externally observed unless verified through a working authorized integration.
+
+## Store Q&A, external demos and trust controls implementation checkpoint — 2026-10-29 23:41:48 IST
+
+Implemented in the working tree (not yet accepted as complete): persistent listing-linked question/answer records; public product questions; participant-private sample and bulk enquiries; seller-only answering; audit events and notifications; server-enforced per-listing daily question limits, per-buyer daily sample/bulk limits, and Registry-defined configuration defaults; Admin/Super Admin/God Mode feature switching and limit editing; HTTPS-only external link/media input policy; allowlisted YouTube/Vimeo embed previews with safe direct-link fallback; opt-out public profile statistics (member-since month/year, completed purchase/sale counts, published review count and average rating).
+
+Only the additive MarketplaceListingQuestion table migration is required for this slice and has NOT been applied. Feature limits and public-statistics consent are stored in existing SystemSetting records, so this slice does not add columns to existing tables. The pre-existing migration-history discrepancy remains a release blocker. Existing migration-history discrepancy remains a release blocker; do not deploy/resolve/reset/baseline until reconciled. Focused Marketplace service tests pass 75/75; Prisma schema validation passes; backend Nest build completes without TypeScript errors; frontend production build passes with a Vite warning that the main chunk exceeds 500 kB. Authenticated runtime/browser E2E remains pending because the additive Q&A migration is not applied and the pre-existing migration-history discrepancy remains unresolved. Do not commit/push until validation, role tests, migration review and CBA checks pass.
+
+## Verification update — 2026-10-29 23:54:16 IST
+- Prisma schema validation: passed.
+- Marketplace service tests: 75/75 passed.
+- Backend Nest build: completed without TypeScript errors.
+- Frontend production build: passed; Vite warns that the main chunk exceeds 500 kB, so code splitting remains a performance improvement.
+- Q&A table migration remains unapplied. The known missing migration-history entry still blocks safe migration deployment and authenticated DB-backed E2E. No commit/push performed.
+
+## Store feature-switch and verification update — 2026-10-30 00:06:10 IST
+
+Additional central switches now cover external media/site links, social demo embeds, anonymous visitor analytics, and public trust statistics. Admin/Super Admin/God Mode can turn these switches on/off; the backend blocks external-reference writes and visitor-event collection when those controls are off, and suppresses public statistics when disabled or user-opted-out. The Shop fails closed for external embeds/links until the public feature state is loaded. Local uploads continue to work when external content is disabled.
+
+Latest verification: Marketplace service tests 75/75 pass; Prisma schema validation passes; backend Nest build completes without TypeScript errors; frontend production build passes. Vite reports the existing main bundle exceeds 500 kB. Authenticated DB-backed E2E remains pending because the additive Q&A table migration is not applied and the existing migration-history discrepancy is unresolved. No commit/push.
+
+## Migration-history recovery finding — 2026-10-30 00:11:03 IST
+
+Read-only database inspection confirmed that the successful migration 20261004110000_god_mode_authority_tier exists in DB history and its SHA-256 checksum matches the historical SQL recovered from commit 0e91747. That canonical 11:00 migration file has been restored to the repository. The database also contains a separate 16:00 row for 20261004160000_god_mode_authority_tier with the same checksum, but that row is failed/rolled back because the AuthorityTier enum already existed. The AuthorityTier enum and User.authorityTier column are present in the live schema.
+
+After restoring the canonical 11:00 file, prisma migrate status still reports the failed 16:00 row as missing locally and identifies two pending additive migrations: 20261029221500_marketplace_booking_requests and 20261029233000_marketplace_listing_questions. No migration was applied and no migration metadata was changed. Do not deploy, resolve, reset, baseline, or fabricate an idempotent replacement; the duplicate failed row needs an owner-approved migration-history recovery before database-backed E2E or commit/push.
+
+## Store module verification and media-policy correction — 2026-10-30 04:48:26 IST
+
+A Shop storefront policy gap was found and corrected: product-card and cart thumbnails previously rendered the first external image URL without consulting marketplace.external_content. Both now use the same safeMediaUrl policy as product details. With external content disabled, HTTPS-hosted images, social video embeds and external seller links are suppressed; locally uploaded /uploads/marketplace media remains usable.
+
+Browser acceptance: frontend/e2e/marketplace-shopping.spec.ts now contains three Shop tests: Shop & Compare/cart/buyer profile; non-product listing discovery without generic checkout; and external-content-off with local-upload preservation. All 3/3 pass. Marketplace backend service tests pass 75/75. Frontend production build passes; current output warns that the main JS chunk is 522.68 kB (162.04 kB gzip), so code-splitting is a performance follow-up. Backend Nest build has generated backend/dist artifacts; final exit code is being captured separately and is not yet marked verified here.
+
+Store scope already implemented in the working tree includes Registry-controlled feature toggles/configuration, Admin/Super Admin/God Mode policy access, Inventory and Finance workspace integration through their existing services, user photo/video uploads, external HTTPS links, allowlisted YouTube/Vimeo demos, listing Q&A, private sample/bulk enquiries, notifications/audit, anonymous last-hour visitor counts, opt-in public trust aggregates, scoped trust cases/restrictions, and disabled live payment/tax activation pending required review.
+
+Release blocker remains: the DB contains successful 20261004110000_god_mode_authority_tier and a duplicate failed/rolled-back 20261004160000_god_mode_authority_tier row with the same SQL checksum. The canonical successful migration file is restored. Two additive Store migrations (20261029221500_marketplace_booking_requests and 20261029233000_marketplace_listing_questions) remain pending. No migration was applied and no _prisma_migrations metadata changed. Authenticated DB-backed E2E, final CBA and commit/push remain blocked until the duplicate rolled-back migration record is safely reconciled.
+
+## Final Store build and migration verification — 2026-10-30 04:49:15 IST
+
+- Backend Nest build exit code: 0; generated 758 backend/dist files including Marketplace service/controller outputs.
+- Prisma schema validation exit code: 0.
+- Frontend production build: passed; Vite warns main bundle 522.68 kB (162.04 kB gzip).
+- Marketplace service tests: 75/75 passed. Shop browser tests: 3/3 passed. git diff --check: passed.
+- Prisma migrate status exits 0 but explicitly reports history mismatch: successful 11:00 authority-tier migration is present; failed/rolled-back 16:00 duplicate is missing locally; booking and listing-question migrations are pending. No DB migration or migration metadata was changed.
+- Authenticated DB-backed E2E and CBA commit/push remain blocked until safe recovery of the duplicate rolled-back migration row.
+
+
+## Store + Farm Management completion sprint — 2026-10-30 07:55 IST
+
+### Execution scope and non-negotiable contracts
+
+This sprint closes two priorities together: (1) Store / Shop and its provider-side Marketplace integration, and (2) the complete Farm Management domain: Farms, Farm Assets, Farm Records, Crops/Crop Lifecycle, and Livestock/health-production records. Do not replace either domain with a generic CRUD page or duplicate domain data in Marketplace.
+
+**Store ownership boundaries**
+- Marketplace owns provider/seller listings, typed offering context, buyer enquiries/Q&A, booking requests, offers/RFQs, orders/requests, trust cases, reviews, moderation, disputes and settlement statements.
+- Shop is a separate shopper-first discovery template; it does not replace seller operations.
+- Inventory remains the only source of stock quantities, movements, reservations and valuation. Marketplace calls Inventory domain services; it must not decrement stock by direct table writes.
+- Finance remains the only source of financial records, fee/tax calculations, settlement and reconciliation. Order intent is not captured money. Buyer/seller fees and jurisdiction-aware tax presentation must be transparent; actual charge, payout, refund, chargeback and tax remittance stay disabled until provider, security, legal/accounting and authenticated acceptance gates pass.
+- Listing uploads, externally hosted HTTPS photos/videos and link-outs must be safe, consent-aware and feature-gated. Link-outs must state that off-platform activity is outside KK dispute/protection visibility.
+- Listing Q&A public questions are visible to all; sample/bulk enquiries are private to asker and listing seller. Answers and notifications are transactionally audited. Public visitor statistics count anonymous sessions only and must be scoped to published, non-archived listings; never expose draft/rejected listing activity.
+
+**Farm domain ownership boundaries**
+- Farms own farm identity, location, area, ownership and archive/restore.
+- Farm Assets own equipment/resources and custody, lease, transfer, split/merge and lineage; Marketplace references assets by authorized resource contracts.
+- Farm Records are append-only operational history. No edit/delete path; corrections are new attributed records. Direct and composite writes must validate and audit atomically and re-check active parent farm state inside the transaction.
+- Crops own crop registration and lifecycle. Allowed observed progression is forward-only while allowing skipped intermediate observations; FAILED is reachable from an active stage; HARVESTED and FAILED are terminal; ARCHIVED is reserved for archive/restore endpoints. Validate season/status through Registry and audit exact before/after transition.
+- Livestock owns animal/herd records and its operational HEALTH, VACCINATION, TREATMENT, MILK_PRODUCTION, EGG_PRODUCTION, WEIGHT, BREEDING, FEEDING and OTHER records. Creation defaults (count=1/status=ACTIVE) must never be applied to sparse PATCH updates. Child writes, updates and restores must re-check that the parent farm remains active inside the transaction.
+
+### Cross-module completion checklist
+
+For every workflow: (1) Registry contract owns reusable field type, normalization, allowed values, requiredness and limits; (2) authorization occurs before protected validation/mutation; (3) parent/owner/relationship state is re-checked in the same transaction as writes; (4) domain service owns writes; (5) actor, source, timestamp, before/after state and correction trail are auditable; (6) feature-off preserves historical reads and audit while blocking new use; (7) tests cover positive, negative, race, authorization and archived-parent paths; (8) browser acceptance covers real roles, responsive/mobile, loading/empty/error/disabled states.
+
+### 2026-10-30 verified progress (not a completion declaration)
+
+- Crop lifecycle policy and focused service tests added; 27 tests passed across Crop service and lifecycle policy suites.
+- Farm/Livestock hardening: create-only defaults, active-parent transactional checks for livestock create/update/restore, and archived-parent protection for health/production record creation.
+- Marketplace public listing visitor count now filters to published, non-archived listings.
+- Combined focused Store/Farm regression run: 188 tests passed across 10 suites.
+- Backend build and frontend/browser acceptance are still pending fresh exit-code evidence. Store's two additive migrations remain unapplied until the previously documented Prisma history mismatch is reconciled safely. No database reset or destructive migration operation is permitted.
+- Do not mark Store or Farm COMPLETE until authenticated database-backed role E2E, migration reconciliation/deploy verification, frontend/browser acceptance, security checks and CBA commit/push evidence are recorded.
+
+## Store + Farm verification checkpoint — 2026-10-30 09:06 IST
+
+- Full backend regression: 71 suites, 710 tests passed. This includes Marketplace social/profile, visitor analytics, settlement/payment-sandbox/tax, Farm, Farm Asset custody/lease/lifecycle/lineage, Crop lifecycle, Livestock and Livestock records.
+- Backend Nest build exit 0; frontend TypeScript/Vite production build exit 0; Prisma schema validation passed; git diff --check passed.
+- Mocked browser journeys passed: Farm archive/restore 1/1; cross-module Inventory/Finance/Notifications/Reports 1/1; Marketplace buyer/seller workspace 1/1; Shop & Compare 3/3.
+- Store and Farm remain IN PROGRESS for release purposes. Prisma status reports three unapplied migrations (Marketplace booking requests, Marketplace listing questions, FarmAsset soft archive) and a database-only rolled-back duplicate authority-tier migration missing locally. No migration, DDL, DML or Prisma migration metadata was changed. Authenticated database-backed role E2E is pending.
+- Do not claim production completion or commit/push until migration history is reconciled through a Prisma-supported, audit-preserving procedure with explicit owner approval, the three reviewed migrations are deployed, and authenticated role acceptance passes.
+
+## Database migration reconciliation finding — 2026-10-30 09:08 IST
+
+- Read-only PostgreSQL inspection confirms the successful 20261004110000_god_mode_authority_tier row and the rolled-back 20261004160000_god_mode_authority_tier duplicate have identical SHA-256 checksums. The AuthorityTier schema is already present from the successful migration.
+- The live FarmAsset table does not yet contain deletedAt and still has the old FarmAsset_farmId_createdAt_idx index. MarketplaceBookingRequest and MarketplaceListingQuestion tables do not yet exist. This confirms all three pending migrations are required before those workflows can be accepted against the live database.
+- Installed Prisma CLI and client are 6.19.3. Prisma ORM v6 documentation describes migrate resolve --applied as marking a failed/manual-completed migration applied without executing its SQL. Candidate reconciliation: restore the missing duplicate migration folder with the exact historical SQL/checksum, then mark that already-schema-applied duplicate as applied. This changes migration metadata only; it must not execute the duplicate SQL.
+- After owner approval and a fresh backup/schema check, deploy only the three reviewed pending migrations. No database change has been performed. Do not reset, delete, or manually edit migration-history rows.
+
+### Additional browser acceptance — 2026-10-30 09:10 IST
+
+- Marketplace governance browser tests: 4/4 passed — Admin blacklist apply/revoke, buyer sandbox chargeback, seller HTTPS evidence submission, and explicit consent before linking order context to owned Farm/Crop records.
+- Selected mocked browser acceptance now totals 10/10 across Farm archive/restore, cross-module Inventory/Finance/Notifications/Reports, Marketplace buyer/seller workspace, Shop (3), and Marketplace governance (4).
+- Runtime health checks: UI HTTP 200 and API health HTTP 200. These are local development health checks, not production monitoring or DB-backed role acceptance.
+
+## Canonical sequential module execution standard — 2026-10-30
+
+The canonical order, work-package boundaries and current execution ledger are maintained in . The operating rule is one active module at a time: complete Registry, authorization, backend, transaction/lifecycle, audit/history/provenance, frontend states, authenticated DB-backed tests, cross-module regression, builds/runtime, documentation and CBA before moving on. Avoid routine permission loops and speculative detours. Preserve user data, DB volumes, migration history and backups. Clean only verified duplicates/generated clutter; archive unique historical checkpoints rather than discarding project history. Update the root timestamped execution checkpoint at least every 20 minutes and report verified evidence, not implied background progress.
+
+The sequence is: close the active Store + Farm release candidate; Platform/Registry/Authorization/Admin; Identity/Auth/Users/Organizations; Audit/History/Provenance; Farm stack; Inventory; Finance; Marketplace/Shop; shared product services; AI Platform; Security/Production Operations; then later Agri/Education breadth. The module-specific completion gate is defined in the canonical plan. Live money movement, irreversible deletion and external sharing remain gated by explicit safety/legal/compliance requirements.
+
+## Store + Farm database-backed acceptance — 2026-10-30 09:34 IST
+
+- Post-migration backend regression: 71 suites / 710 tests passed. Backend Nest build completed successfully; frontend TypeScript/Vite production build exit 0 (existing 522.89 kB main chunk warning remains).
+- Full backend DB E2E: 4 suites / 28 tests passed. This includes 25 existing authenticated Farm/Crop/Livestock/Intake/API journeys plus 3 new live-DB workflows: Farm create/archive/restore, FarmAsset create/archive/restore, and Marketplace public Q&A/private sample-request visibility and seller answers.
+- The DB E2E harness now creates one Nest application per suite and uses a 30-second integration timeout; the intake atomicity fixture now expresses an explicit planting intent rather than a bare crop mention.
+- FarmAsset Registry now declares RESTORE and softDelete semantics. God Mode audited capability policy enables FARM-scoped FARMER restore and GLOBAL ADMIN/SUPER_ADMIN restore. Marketplace listing-question CREATE/OWN is enabled for active participant roles via audited God Mode policy. Test fixture rows are cleaned up after each run.
+- Mocked browser acceptance previously passed 10/10 across Farm, cross-module services, Marketplace, Shop and governance. A final repeat is running after the migration deployment.
+- Prisma status is up to date at 59 migrations. No database reset or manual migration-history edits were performed. The old rolled-back migration row remains preserved.
+- Store + Farm are ready for CBA promotion once the final browser repeat and clean diff review are recorded. Next active work package after promotion: Platform / Registry / Authorization / Admin closure, per the canonical execution plan.
+
+## Final Store + Farm verification — 2026-10-30 09:40 IST
+
+- Post-migration backend unit suite: 71/71 suites, 710/710 tests passed.
+- Backend Nest build passed (the sequential build gate advanced to frontend). Frontend TypeScript/Vite production build exit 0; the 522.89 kB main chunk warning is non-fatal and tracked as a later performance task.
+- Authenticated live PostgreSQL E2E: 4/4 suites, 28/28 tests passed.
+- Final browser acceptance after migration deployment: 10/10 passed across Farm lifecycle, cross-module Inventory/Finance/Notifications/Reports, Marketplace buyer/seller workspace, Shop browse/compare/cart/buyer profile, listing discovery, Admin blacklist, sandbox chargeback buyer/seller evidence, and consented Farm/Crop context linking.
+- Prisma: 59 migrations found; schema up to date. Pre-migration full DB dump was verified readable. Historical rolled-back duplicate migration row remains intact; no reset or manual migration-history edits.
+- Store + Farm are READY FOR CBA PROMOTION. After promotion, next active module is Platform / Registry / Authorization / Admin. Do not divert to AI or later breadth until this module passes its own gate.
+
+## Shop storefront compact discovery and progressive-scroll standard - 2026-10-30 22:54:05 IST
+
+- Keep /app/shop as the shopper-first storefront and /app/marketplace as the separate seller/provider, operations and governance workspace. Do not replace or disrupt individual listing detail pages or seller workflows.
+- Large-catalog density is a product acceptance requirement: responsive grid is 2 columns by default/mobile, 3 at small screens, 6 at large screens, 8 at XL, and 10 at 2XL. The wide-screen 8-10 column target must not be forced onto narrow screens. Cards stay compact with lazy-loaded media, concise title/seller/price/actions, and a grid/list view switch.
+- Listings remain grouped by Today, Yesterday, Day before yesterday, This week, Last week and Older. Search/category/type/sort filters reset the visible window.
+- Progressive discovery loads the next 24 items when the scroll sentinel approaches the viewport (500px root margin), while retaining a manual "Load 24 more" fallback for accessibility and deterministic navigation. Do not eagerly render an unbounded catalogue in one batch.
+- Acceptance must verify computed column counts at 1600px (10), 1280px (8) and mobile 390px (2), plus a 50-listing catalogue loading progressively to all 50 without repeated manual page navigation. Preserve external-content policy: when disabled, external media/embeds/link-outs remain suppressed while approved local uploads continue to render.
+- 2026-10-30 verification: frontend production build passed (main bundle 522.86 kB, 162.04 kB gzip; existing >500 kB chunk warning remains non-fatal); Shop Playwright acceptance passed 4/4, including buyer profile/cart, non-product workflow, external-media-off/local-upload behavior, responsive 10/8/2-column rendering and progressive 50-item loading; git diff --check passed.
+- Runtime recovery verification: Docker Server 29.8.2 responds; krishikendram-postgres is Up; pg_isready accepts connections; read-only SELECT confirms database krishikendram; API /api/v1/health and UI root return HTTP 200. No database writes, schema changes, migrations, Docker resets or volume operations were performed in this continuation.
+- This is a verified Shop UI refinement, not a declaration that the entire Store/Marketplace module is production COMPLETE. Existing Finance/Marketplace working-tree changes and backups remain preserved; no commit or push was performed. Continue the CBA review only after reviewing all intended diffs and the module's remaining release gates.
+
+## Store and Shop final regression and release checkpoint - 2026-10-30 23:07:39 IST
+
+- Full backend Jest regression: 71 suites / 711 tests passed, including Finance authorization and audit coverage.
+- Full frontend Playwright regression: 27/27 passed, including Shop buyer/cart/profile, non-product discovery, external-media policy, responsive 10/8/2-column layout, 50-listing progressive loading, Marketplace journeys and core module/voice journeys.
+- Focused Finance service regression: 5/5 passed. Backend Nest build passed. Frontend production build passed; main bundle 522.86 kB (162.04 kB gzip), with the existing non-fatal >500 kB chunk warning.
+- Shop-specific browser acceptance: 4/4 passed. Prisma migrate status: 59 migrations found; database schema is up to date. The canonical module execution plan records migration reconciliation, authenticated database-backed acceptance (4 suites / 28 tests) and Store/Farm browser acceptance (10/10) as complete.
+- Runtime: Docker Server 29.8.2 responds; krishikendram-postgres is Up and accepting connections; API /api/v1/health and frontend root return HTTP 200.
+- The old early-00:xx / 04:xx notes describing the duplicate failed migration and pending Store migrations are historical checkpoints, superseded by the later 09:34/09:40 reconciliation and acceptance record. Preserve the old entries as history; do not treat them as current blockers.
+- Store/Shop compact catalog requirement: 2/3/6/8/10 responsive columns, lazy media, 24-item progressive loading and manual fallback. The full browser suite verifies actual rendered columns and all 50 sample listings.
+- Release safety remains: real payment capture/refund/payout, tax remittance and production external-provider activation are disabled pending qualified provider/security/legal/accounting review. This does not block the verified code-only CBA promotion.
+- No database writes or migrations were performed in this continuation. No Docker reset or volume operation. No recovery backup was staged.
+- CBA is the remaining promotion step for this working-tree delta. Stage only the nine intended tracked files plus this checkpoint and required canonical documentation; exclude .cto-backup and *.cto-backup-* artifacts.\n
+
+## Store and Farm CBA promotion completed - 2026-10-30 23:23:17 IST
+
+- C development commit: 2382200b9755ec6cad24fb02fefb5a5a6bf55366 on branch cto/shop-finance-density-20261030; implementation commit message: feat(shop): optimize catalog density and secure finance views.
+- C branch pushed to the KrishiKendram-Integration remote. B Integration checkout fast-forwarded main from 765216a to 2382200b9755ec6cad24fb02fefb5a5a6bf55366, validated and pushed its main branch.
+- B validation on the promoted tree: backend Jest 71 suites / 711 tests passed; backend Nest build passed; frontend TypeScript/Vite production build passed; full Playwright browser regression 27/27 passed; Prisma migrate status reports 59 migrations and database schema up to date; git diff --check passed.
+- A canonical origin/main was fast-forwarded from 765216a to 2382200b9755ec6cad24fb02fefb5a5a6bf55366. Final C branch HEAD, integration/main, origin/main and the C feature branch remote all resolve to the same commit hash.
+- CBA promotion is complete for this verified Store/Shop/Finance delta. The separate Store/Farm module acceptance evidence remains 4 authenticated DB-backed suites / 28 tests and 10/10 Store/Farm browser journeys as recorded in the 09:40 checkpoint.
+- Next active work package is Gate 1: Platform / Registry / Authorization / Admin, per the canonical module execution plan. Do not divert to AI or later breadth before Gate 1 closure.
+- Live payment capture, refunds, payouts and tax remittance remain disabled pending provider, security, legal and accounting review; code promotion does not authorize real money movement.
+- Existing .cto-backup/ and source-level recovery files remain preserved and were not included in the commit.\n

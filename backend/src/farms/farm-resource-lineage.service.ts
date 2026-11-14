@@ -17,6 +17,7 @@ import { createResourceLineage, createResourceMovement } from '../platform/relat
 import type { ResourceLineageResolver } from '../platform/relationships/lineage-resolution.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../platform/audit/audit.service';
+import { assertFarmActive } from './farm-asset-active.guard';
 
 import { SplitFarmAssetDto } from './dto/split-farm-asset.dto';
 import { MergeFarmAssetsDto } from './dto/merge-farm-assets.dto';
@@ -40,7 +41,7 @@ export class FarmResourceLineageService {
   ) {
     const asset = await this.prisma.farmAsset.findUnique({
       where: { id: assetId },
-      select: { farmId: true, farm: { select: { ownerId: true } } },
+      select: { farmId: true, farm: { select: { ownerId: true, deletedAt: true } } },
     });
     if (!asset || asset.farmId !== farmId) {
       throw new NotFoundException('Asset not found');
@@ -86,7 +87,7 @@ export class FarmResourceLineageService {
     }
 
     const assets = await this.prisma.farmAsset.findMany({
-      where: { id: { in: sourceIds }, farmId },
+      where: { id: { in: sourceIds }, farmId, deletedAt: null },
       select: {
         id: true,
         farmId: true,
@@ -95,11 +96,11 @@ export class FarmResourceLineageService {
         quantity: true,
         unit: true,
         metadata: true,
-        farm: { select: { id: true, ownerId: true } },
+        farm: { select: { id: true, ownerId: true, deletedAt: true } },
       },
     });
 
-    if (assets.length !== sourceIds.length) {
+    if (assets.length !== sourceIds.length || assets.some((asset) => asset.farm.deletedAt)) {
       throw new NotFoundException('One or more source assets were not found.');
     }
 
@@ -174,6 +175,7 @@ export class FarmResourceLineageService {
     const totalQuantity = assets.reduce((sum, asset) => sum + (asset.quantity ?? 0), 0);
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const target = await tx.farmAsset.create({
         data: {
           farmId,
@@ -206,7 +208,7 @@ export class FarmResourceLineageService {
           dto.reason ?? 'Merged into another farm asset',
         );
         const sourceUpdate = await tx.farmAsset.updateMany({
-          where: { id: asset.id, quantity: asset.quantity },
+          where: { id: asset.id, quantity: asset.quantity, deletedAt: null },
           data: { quantity: 0 },
         });
         if (sourceUpdate.count !== 1) {
@@ -284,16 +286,17 @@ export class FarmResourceLineageService {
       select: {
         id: true,
         farmId: true,
+        deletedAt: true,
         type: true,
         name: true,
         quantity: true,
         unit: true,
         metadata: true,
-        farm: { select: { id: true, ownerId: true } },
+        farm: { select: { id: true, ownerId: true, deletedAt: true } },
       },
     });
 
-    if (!asset || asset.farmId !== farmId) {
+    if (!asset || asset.deletedAt || asset.farmId !== farmId || asset.farm.deletedAt) {
       throw new NotFoundException('Asset not found');
     }
     if (asset.quantity === null || asset.quantity === undefined) {
@@ -360,6 +363,7 @@ export class FarmResourceLineageService {
     const remainingQuantity = asset.quantity - dto.quantity;
 
     return this.prisma.$transaction(async (tx) => {
+      await assertFarmActive(tx, farmId);
       const target = await tx.farmAsset.create({
         data: {
           farmId,
@@ -419,7 +423,7 @@ export class FarmResourceLineageService {
       });
 
       const sourceUpdate = await tx.farmAsset.updateMany({
-        where: { id: asset.id, quantity: asset.quantity },
+        where: { id: asset.id, quantity: asset.quantity, deletedAt: null },
         data: { quantity: remainingQuantity },
       });
       if (sourceUpdate.count !== 1) {
@@ -429,7 +433,7 @@ export class FarmResourceLineageService {
       }
 
       const source = await tx.farmAsset.findUniqueOrThrow({
-        where: { id: asset.id },
+        where: { id: asset.id, deletedAt: null },
       });
 
       await this.audit.createInTransaction(tx, {

@@ -12,9 +12,11 @@ describe('FarmsService', () => {
     $transaction: jest.fn(),
     farm: {
       findMany: jest.fn(),
+      findFirst: jest.fn(),
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       delete: jest.fn(),
     },
     farmAsset: {
@@ -22,6 +24,7 @@ describe('FarmsService', () => {
       findUnique: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       delete: jest.fn(),
     },
     crop: {
@@ -85,6 +88,7 @@ describe('FarmsService', () => {
       },
     );
     prisma.resourceRelationship.findFirst.mockResolvedValue(undefined);
+    prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1' });
     prisma.$transaction.mockImplementation(
       async (callback: (tx: any) => Promise<unknown>) =>
         callback({
@@ -173,6 +177,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
@@ -193,7 +198,7 @@ describe('FarmsService', () => {
         id: 'farm-1',
       },
       include: {
-        assets: true,
+        assets: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         records: true,
         owner: {
           select: {
@@ -236,6 +241,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
   });
@@ -262,6 +268,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
   });
@@ -319,7 +326,7 @@ describe('FarmsService', () => {
         deletedAt: null,
       },
       include: {
-        assets: true,
+        assets: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         records: true,
       },
       orderBy: {
@@ -595,6 +602,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
@@ -665,6 +673,76 @@ describe('FarmsService', () => {
     expect(authorization.assertCan).not.toHaveBeenCalled();
     expect(registry.validateResourceField).not.toHaveBeenCalled();
     expect(prisma.farm.update).not.toHaveBeenCalled();
+  });
+
+  it('does not update an archived farm', async () => {
+    prisma.farm.findUnique.mockResolvedValueOnce({
+      id: 'farm-1',
+      ownerId: 'user-1',
+      deletedAt: new Date('2026-10-18T10:00:00.000Z'),
+    });
+
+    await expect(
+      service.update('farm-1', 'user-1', UserRole.FARMER, {
+        name: 'Attempted archived edit',
+      }),
+    ).rejects.toThrow('Farm not found');
+
+    expect(authorization.assertCan).not.toHaveBeenCalled();
+    expect(registry.validateResourceField).not.toHaveBeenCalled();
+    expect(prisma.farm.update).not.toHaveBeenCalled();
+  });
+
+  it('restores an archived farm once and records owner relationship plus audit', async () => {
+    prisma.farm.findFirst.mockResolvedValueOnce({
+      id: 'farm-1',
+      ownerId: 'user-1',
+    });
+    prisma.farm.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.farm.findUnique.mockResolvedValueOnce({
+      id: 'farm-1',
+      ownerId: 'user-1',
+      deletedAt: null,
+    });
+
+    const restored = await service.restore('farm-1', 'user-1', UserRole.FARMER);
+
+    expect(prisma.farm.updateMany).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    expect(restored).toEqual({
+      id: 'farm-1',
+      ownerId: 'user-1',
+      deletedAt: null,
+    });
+    expect(relationships.createOwnerRelationship).toHaveBeenCalledWith(
+      expect.anything(), 'farm', 'farm-1', 'user-1', expect.any(Date),
+    );
+    expect(audit.createInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        actorId: 'user-1',
+        action: 'RESTORE',
+        resourceType: 'farm',
+        resourceId: 'farm-1',
+      }),
+    );
+  });
+
+  it('fails closed when a concurrent request already restored the farm', async () => {
+    prisma.farm.findFirst.mockResolvedValueOnce({
+      id: 'farm-1',
+      ownerId: 'user-1',
+    });
+    prisma.farm.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      service.restore('farm-1', 'user-1', UserRole.FARMER),
+    ).rejects.toThrow('Archived farm not found');
+
+    expect(relationships.createOwnerRelationship).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('authorizes farm archiving using minimal context before mutation', async () => {
@@ -1012,6 +1090,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
@@ -1080,6 +1159,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
   });
@@ -1110,6 +1190,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
   });
@@ -1148,10 +1229,12 @@ describe('FarmsService', () => {
       select: {
         id: true,
         farmId: true,
+        deletedAt: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
@@ -1277,7 +1360,7 @@ describe('FarmsService', () => {
     expect(prisma.farmAsset.update).not.toHaveBeenCalled();
   });
 
-  it('authorizes farm asset removal using minimal context before deletion', async () => {
+  it('authorizes farm asset archival using minimal context while preserving the asset row', async () => {
     prisma.farmAsset.findUnique.mockResolvedValue({
       id: 'asset-1',
       farmId: 'farm-1',
@@ -1287,8 +1370,9 @@ describe('FarmsService', () => {
       },
     });
 
-    prisma.farmAsset.delete.mockResolvedValue({
+    prisma.farmAsset.update.mockResolvedValue({
       id: 'asset-1',
+      deletedAt: new Date('2026-10-30T00:00:00.000Z'),
     });
 
     await service.removeAsset(
@@ -1303,10 +1387,12 @@ describe('FarmsService', () => {
       select: {
         id: true,
         farmId: true,
+        deletedAt: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
@@ -1328,7 +1414,7 @@ describe('FarmsService', () => {
     expect(
       authorization.assertCan.mock.invocationCallOrder[0],
     ).toBeLessThan(
-      prisma.farmAsset.delete.mock.invocationCallOrder[0],
+      prisma.farmAsset.update.mock.invocationCallOrder[0],
     );
   });
 
@@ -1355,7 +1441,7 @@ describe('FarmsService', () => {
       ),
     ).rejects.toThrow('Forbidden');
 
-    expect(prisma.farmAsset.delete).not.toHaveBeenCalled();
+    expect(prisma.farmAsset.update).not.toHaveBeenCalled();
   });
 
   it('rejects cross-farm asset removal before authorization or deletion', async () => {
@@ -1378,7 +1464,53 @@ describe('FarmsService', () => {
     ).rejects.toThrow('Asset not found');
 
     expect(authorization.assertCan).not.toHaveBeenCalled();
-    expect(prisma.farmAsset.delete).not.toHaveBeenCalled();
+    expect(prisma.farmAsset.update).not.toHaveBeenCalled();
+  });
+
+  it('restores an archived farm asset with a new temporal owner relationship and audit entry', async () => {
+    const archived = {
+      id: 'asset-1', farmId: 'farm-1', deletedAt: new Date('2026-10-20T00:00:00.000Z'),
+      farm: { id: 'farm-1', ownerId: 'farm-owner', deletedAt: null },
+    };
+    const restored = { id: 'asset-1', farmId: 'farm-1', deletedAt: null };
+    prisma.farmAsset.findUnique
+      .mockResolvedValueOnce(archived)
+      .mockResolvedValueOnce(restored);
+    prisma.resourceRelationship.findFirst.mockResolvedValueOnce({ userId: 'asset-owner' });
+    prisma.farmAsset.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.restoreAsset('farm-1', 'asset-1', 'asset-owner', UserRole.FARMER);
+
+    expect(result).toEqual(restored);
+    expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({
+      resource: 'farmAsset', action: AuthorizationAction.RESTORE, ownerId: 'asset-owner',
+    }));
+    expect(prisma.farmAsset.updateMany).toHaveBeenCalledWith({
+      where: { id: 'asset-1', farmId: 'farm-1', deletedAt: { not: null } },
+      data: { deletedAt: null },
+    });
+    expect(relationships.createOwnerRelationship).toHaveBeenCalledWith(
+      expect.anything(), 'farmAsset', 'asset-1', 'asset-owner', expect.any(Date),
+    );
+    expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'RESTORE', resourceType: 'farmAsset', resourceId: 'asset-1',
+    }));
+  });
+
+  it('lists archived farm assets only after farm read authorization', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1', deletedAt: null });
+    prisma.farmAsset.findMany.mockResolvedValue([{ id: 'asset-archived' }]);
+
+    const result = await service.findArchivedFarmAssets('farm-1', 'user-1', UserRole.FARMER);
+
+    expect(result).toEqual([{ id: 'asset-archived' }]);
+    expect(prisma.farmAsset.findMany).toHaveBeenCalledWith({
+      where: { farmId: 'farm-1', deletedAt: { not: null } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({
+      resource: 'farm', action: AuthorizationAction.READ,
+    }));
   });
 
   it('uses central Registry values for farm asset fields when updating an asset', async () => {
@@ -1876,6 +2008,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
 
@@ -1948,6 +2081,7 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
   });
@@ -1980,8 +2114,83 @@ describe('FarmsService', () => {
       select: {
         id: true,
         ownerId: true,
+        deletedAt: true,
       },
     });
+  });
+
+  it('does not create a farm record for an archived farm', async () => {
+    prisma.farm.findUnique.mockResolvedValueOnce({
+      id: 'farm-1',
+      ownerId: 'user-1',
+      deletedAt: new Date('2026-10-18T10:00:00.000Z'),
+    });
+
+    await expect(
+      service.addRecord(
+        'farm-1',
+        {
+          category: 'ACTIVITY',
+          inputMethod: 'MANUAL',
+          data: { note: 'Archived farm write' },
+        },
+        'user-1',
+        UserRole.FARMER,
+      ),
+    ).rejects.toThrow('Farm not found');
+
+    expect(authorization.assertCan).not.toHaveBeenCalled();
+    expect(registry.validateResourceField).not.toHaveBeenCalled();
+    expect(prisma.farmRecord.create).not.toHaveBeenCalled();
+  });
+
+  it('does not create a direct farm record if the parent is archived before the write transaction', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1' });
+    prisma.farm.findFirst.mockResolvedValueOnce(null);
+    registry.validateResourceField.mockImplementation(
+      (_resource: string, _field: string, value: unknown) => ({ valid: true, value, errors: [] }),
+    );
+
+    await expect(service.addRecord('farm-1', {
+      category: 'ACTIVITY',
+      inputMethod: 'MANUAL',
+      data: { note: 'Archive raced with direct record creation' },
+    }, 'user-1', UserRole.FARMER)).rejects.toThrow('Farm not found');
+
+    expect(prisma.farm.findFirst).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      select: { id: true },
+    });
+    expect(prisma.farmRecord.create).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not append a record to an archived farm inside a composite transaction', async () => {
+    const tx = {
+      farm: { findFirst: jest.fn().mockResolvedValue(null) },
+      farmRecord: { create: jest.fn() },
+    } as any;
+
+    await expect(
+      service.addRecordInTransaction(
+        tx,
+        'farm-1',
+        {
+          category: 'ACTIVITY',
+          inputMethod: 'MANUAL',
+          data: { note: 'Archived farm intake' },
+        },
+        'user-1',
+        UserRole.FARMER,
+      ),
+    ).rejects.toThrow('Farm not found');
+
+    expect(tx.farm.findFirst).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      select: { id: true },
+    });
+    expect(registry.validateResourceField).not.toHaveBeenCalled();
+    expect(tx.farmRecord.create).not.toHaveBeenCalled();
   });
 
   it('keeps authorization before farm record validation', async () => {

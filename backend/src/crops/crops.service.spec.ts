@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { CropStatus, UserRole } from '@prisma/client';
 
 import { AuthorizationAction } from '../platform/authorization/authorization.types';
 
@@ -11,6 +11,7 @@ describe('CropsService', () => {
   const prisma = {
     farm: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
     },
     crop: {
       create: jest.fn(),
@@ -46,9 +47,11 @@ describe('CropsService', () => {
         errors: [],
       }),
     );
+    prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1' });
     prisma.$transaction.mockImplementation(
       async (callback: (tx: any) => Promise<unknown>) =>
         callback({
+        farm: prisma.farm,
         crop: prisma.crop,
         auditEvent: { create: audit.createInTransaction },
       }),
@@ -61,6 +64,49 @@ describe('CropsService', () => {
       relationships,
       audit,
     );
+  });
+
+  it('does not create a crop if the parent farm is archived before the write transaction', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1', deletedAt: null });
+    prisma.farm.findFirst.mockResolvedValueOnce(null);
+    registry.validateResourceField.mockImplementation(
+      (_resource: string, _field: string, value: unknown) => ({ valid: true, value, errors: [] }),
+    );
+
+    await expect(service.create('user-1', UserRole.FARMER, {
+      farmId: 'farm-1', name: 'Paddy',
+    } as any)).rejects.toThrow('Farm not found');
+
+    expect(prisma.farm.findFirst).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      select: { id: true },
+    });
+    expect(prisma.crop.create).not.toHaveBeenCalled();
+    expect(relationships.createOwnerRelationship).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not append an Intake crop when the parent farm is archived inside the supplied transaction', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1', deletedAt: null });
+    registry.validateResourceField.mockImplementation(
+      (_resource: string, _field: string, value: unknown) => ({ valid: true, value, errors: [] }),
+    );
+    const tx = {
+      farm: { findFirst: jest.fn().mockResolvedValue(null) },
+      crop: { findFirst: jest.fn(), create: jest.fn() },
+    } as any;
+
+    await expect(service.createFromIntakeInTransaction(
+      tx, 'farm-1', { name: 'Paddy' }, 'user-1', UserRole.FARMER,
+    )).rejects.toThrow('Farm not found or archived');
+
+    expect(tx.farm.findFirst).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      select: { id: true },
+    });
+    expect(tx.crop.create).not.toHaveBeenCalled();
+    expect(relationships.createOwnerRelationship).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('uses the central Registry value when creating a crop', async () => {
@@ -633,14 +679,31 @@ describe('CropsService', () => {
       select: {
         id: true,
         farmId: true,
+        status: true,
         farm: {
           select: {
             id: true,
             ownerId: true,
+            deletedAt: true,
           },
         },
       },
     });
+  });
+
+  it('does not update a crop if the parent farm is archived before the update transaction', async () => {
+    prisma.crop.findFirst.mockResolvedValue({
+      id: 'crop-1', farmId: 'farm-1', deletedAt: null,
+      farm: { id: 'farm-1', ownerId: 'user-1', deletedAt: null },
+    });
+    prisma.farm.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.update('user-1', UserRole.FARMER, 'crop-1', {
+      notes: 'update racing with archive',
+    } as any)).rejects.toThrow('Farm not found or archived');
+
+    expect(prisma.crop.update).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('does not validate or mutate when crop update authorization is denied', async () => {
@@ -741,6 +804,19 @@ describe('CropsService', () => {
     );
   });
 
+  it('does not restore a crop when its parent farm is archived', async () => {
+    prisma.crop.findFirst.mockResolvedValueOnce({
+      id: 'crop-1', farmId: 'farm-1',
+      farm: { id: 'farm-1', ownerId: 'user-1', deletedAt: new Date('2026-10-18T00:00:00Z') },
+    });
+
+    await expect(service.restore('user-1', UserRole.FARMER, 'crop-1'))
+      .rejects.toThrow('Archived crop not found');
+
+    expect(authorization.assertCan).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('restores a crop to its last temporal owner after archive', async () => {
     prisma.crop.findFirst.mockResolvedValueOnce({
       id: 'crop-1',
@@ -795,6 +871,63 @@ describe('CropsService', () => {
     ).rejects.toThrow('Access denied');
 
     expect(prisma.crop.update).not.toHaveBeenCalled();
+  });
+
+  it('validates and audits forward crop lifecycle transitions', async () => {
+    prisma.crop.findFirst.mockResolvedValueOnce({
+      id: 'crop-1',
+      farmId: 'farm-1',
+      status: CropStatus.PLANNED,
+      farm: { id: 'farm-1', ownerId: 'user-1', deletedAt: null },
+    });
+    prisma.crop.update.mockResolvedValueOnce({ id: 'crop-1', status: CropStatus.SOWN });
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: CropStatus.SOWN,
+      errors: [],
+    });
+
+    await service.update('user-1', UserRole.FARMER, 'crop-1', {
+      status: CropStatus.SOWN,
+    });
+
+    expect(registry.validateResourceField).toHaveBeenCalledWith(
+      'crop', 'status', CropStatus.SOWN,
+    );
+    expect(prisma.crop.update).toHaveBeenCalledWith({
+      where: { id: 'crop-1' },
+      data: expect.objectContaining({ status: CropStatus.SOWN }),
+    });
+    expect(audit.createInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        description: 'Crop lifecycle advanced from PLANNED to SOWN',
+        metadata: expect.objectContaining({
+          statusTransition: { from: CropStatus.PLANNED, to: CropStatus.SOWN },
+        }),
+      }),
+    );
+  });
+
+  it('rejects backward crop lifecycle transitions before mutation', async () => {
+    prisma.crop.findFirst.mockResolvedValueOnce({
+      id: 'crop-1',
+      farmId: 'farm-1',
+      status: CropStatus.FLOWERING,
+      farm: { id: 'farm-1', ownerId: 'user-1', deletedAt: null },
+    });
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: CropStatus.GROWING,
+      errors: [],
+    });
+
+    await expect(service.update('user-1', UserRole.FARMER, 'crop-1', {
+      status: CropStatus.GROWING,
+    })).rejects.toThrow('Crop status cannot move from FLOWERING to GROWING');
+
+    expect(prisma.crop.update).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('keeps authorization before crop name validation', async () => {
