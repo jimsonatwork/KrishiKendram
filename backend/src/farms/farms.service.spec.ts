@@ -451,8 +451,10 @@ describe('FarmsService', () => {
       name: 'Green Valley',
     };
 
-    prisma.farm.findUnique.mockResolvedValue(existingFarm);
-    prisma.farm.update.mockResolvedValue(updatedFarm);
+    prisma.farm.findUnique
+      .mockResolvedValueOnce(existingFarm)
+      .mockResolvedValueOnce(updatedFarm);
+    prisma.farm.updateMany.mockResolvedValue({ count: 1 });
 
     registry.validateResourceField.mockReturnValue({
       valid: true,
@@ -477,13 +479,9 @@ describe('FarmsService', () => {
       '  Green Valley  ',
     );
 
-    expect(prisma.farm.update).toHaveBeenCalledWith({
-      where: {
-        id: 'farm-1',
-      },
-      data: {
-        name: 'Green Valley',
-      },
+    expect(prisma.farm.updateMany).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      data: { name: 'Green Valley' },
     });
 
     expect(result).toEqual(updatedFarm);
@@ -531,8 +529,10 @@ describe('FarmsService', () => {
       location: 'Hyderabad',
     };
 
-    prisma.farm.findUnique.mockResolvedValue(existingFarm);
-    prisma.farm.update.mockResolvedValue(updatedFarm);
+    prisma.farm.findUnique
+      .mockResolvedValueOnce(existingFarm)
+      .mockResolvedValueOnce(updatedFarm);
+    prisma.farm.updateMany.mockResolvedValue({ count: 1 });
 
     registry.validateResourceField.mockReturnValue({
       valid: true,
@@ -557,28 +557,24 @@ describe('FarmsService', () => {
       '  Hyderabad  ',
     );
 
-    expect(prisma.farm.update).toHaveBeenCalledWith({
-      where: {
-        id: 'farm-1',
-      },
-      data: {
-        location: 'Hyderabad',
-      },
+    expect(prisma.farm.updateMany).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
+      data: { location: 'Hyderabad' },
     });
 
     expect(result).toEqual(updatedFarm);
   });
 
   it('authorizes farm update using minimal context before validation and mutation', async () => {
-    prisma.farm.findUnique.mockResolvedValue({
-      id: 'farm-1',
-      ownerId: 'user-1',
-    });
+    prisma.farm.findUnique
+      .mockResolvedValueOnce({
+        id: 'farm-1',
+        ownerId: 'user-1',
+        deletedAt: null,
+      })
+      .mockResolvedValueOnce({ id: 'farm-1', name: 'Green Valley' });
 
-    prisma.farm.update.mockResolvedValue({
-      id: 'farm-1',
-      name: 'Green Valley',
-    });
+    prisma.farm.updateMany.mockResolvedValue({ count: 1 });
 
     registry.validateResourceField.mockReturnValue({
       valid: true,
@@ -627,7 +623,7 @@ describe('FarmsService', () => {
     expect(
       registry.validateResourceField.mock.invocationCallOrder[0],
     ).toBeLessThan(
-      prisma.farm.update.mock.invocationCallOrder[0],
+      prisma.farm.updateMany.mock.invocationCallOrder[0],
     );
   });
 
@@ -653,7 +649,7 @@ describe('FarmsService', () => {
     ).rejects.toThrow('Forbidden');
 
     expect(registry.validateResourceField).not.toHaveBeenCalled();
-    expect(prisma.farm.update).not.toHaveBeenCalled();
+    expect(prisma.farm.updateMany).not.toHaveBeenCalled();
   });
 
   it('does not authorize or mutate when the farm does not exist during update', async () => {
@@ -672,7 +668,7 @@ describe('FarmsService', () => {
 
     expect(authorization.assertCan).not.toHaveBeenCalled();
     expect(registry.validateResourceField).not.toHaveBeenCalled();
-    expect(prisma.farm.update).not.toHaveBeenCalled();
+    expect(prisma.farm.updateMany).not.toHaveBeenCalled();
   });
 
   it('does not update an archived farm', async () => {
@@ -690,7 +686,7 @@ describe('FarmsService', () => {
 
     expect(authorization.assertCan).not.toHaveBeenCalled();
     expect(registry.validateResourceField).not.toHaveBeenCalled();
-    expect(prisma.farm.update).not.toHaveBeenCalled();
+    expect(prisma.farm.updateMany).not.toHaveBeenCalled();
   });
 
   it('restores an archived farm once and records owner relationship plus audit', async () => {
@@ -752,14 +748,18 @@ describe('FarmsService', () => {
       deletedAt: null,
     });
 
-    const txUpdate = jest.fn().mockResolvedValue({
+    const txUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const txFindUnique = jest.fn().mockResolvedValue({
       id: 'farm-1',
       deletedAt: new Date(),
     });
     prisma.$transaction.mockImplementation(
       async (callback: (tx: any) => Promise<unknown>) =>
         callback({
-          farm: { update: txUpdate },
+          farm: {
+            updateMany: txUpdateMany,
+            findUnique: txFindUnique,
+          },
         }),
     );
 
@@ -780,8 +780,8 @@ describe('FarmsService', () => {
     expect(relationships.terminateResourceRelationships).toHaveBeenCalledWith(
       expect.anything(), 'farm', 'farm-1', expect.any(Date), 'Farm archived',
     );
-    expect(txUpdate).toHaveBeenCalledWith({
-      where: { id: 'farm-1' },
+    expect(txUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'farm-1', deletedAt: null },
       data: { deletedAt: expect.any(Date) },
     });
   });

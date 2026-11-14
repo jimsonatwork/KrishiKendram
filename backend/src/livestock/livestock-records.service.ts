@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { LivestockRecordType, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthorizationService } from '../platform/authorization/authorization.service';
 import { AuthorizationAction } from '../platform/authorization/authorization.types';
@@ -30,18 +30,36 @@ export class LivestockRecordsService {
     const animal = await this.context(livestockId);
     if (animal.farm.deletedAt) throw new NotFoundException('Farm not found or archived.');
     await this.authorize(userId, role, AuthorizationAction.CREATE, animal);
+    const recordedAt = dto.recordedAt ? new Date(dto.recordedAt) : new Date();
+    const nextDueAt = dto.nextDueAt ? new Date(dto.nextDueAt) : undefined;
+    const validationInput = { ...dto, recordedAt, nextDueAt };
     const data: Record<string, unknown> = {};
-    for (const field of ['type', 'description', 'quantity', 'unit', 'reference', 'notes'] as const) {
-      if (dto[field] === undefined) continue;
-      const result = this.registry.validateResourceField('livestockRecord', field, dto[field]);
+    for (const field of ['type', 'description', 'quantity', 'unit', 'reference', 'notes', 'recordedAt', 'nextDueAt'] as const) {
+      const value = validationInput[field];
+      if (value === undefined) continue;
+      const result = this.registry.validateResourceField('livestockRecord', field, value);
       if (!result.valid) throw new BadRequestException({ message: 'Invalid livestock record ' + field + '.', errors: result.errors });
       data[field] = result.value;
     }
+    if (data.nextDueAt instanceof Date && data.recordedAt instanceof Date && data.nextDueAt < data.recordedAt) {
+      throw new BadRequestException('Livestock follow-up date cannot be before the recorded event.');
+    }
     return this.prisma.$transaction(async tx => {
       await assertFarmActive(tx, animal.farmId);
-      const record = await tx.livestockRecord.create({ data: { livestockId, createdBy: userId, type: dto.type, description: data.description as string, quantity: data.quantity as number | undefined, unit: data.unit as string | undefined, reference: data.reference as string | undefined, notes: data.notes as string | undefined, recordedAt: dto.recordedAt ? new Date(dto.recordedAt) : new Date(), nextDueAt: dto.nextDueAt ? new Date(dto.nextDueAt) : undefined } });
-      await this.audit.createInTransaction(tx, { actorId: userId, action: 'CREATE', resourceType: 'livestockRecord', resourceId: record.id, description: 'Livestock operational record added', metadata: { livestockId, type: dto.type, recordedAt: record.recordedAt.toISOString() } });
-      if (dto.nextDueAt) await NotificationsService.createInTransaction(tx, { userId: animal.ownerId, type: 'LIVESTOCK_FOLLOW_UP', title: 'Livestock follow-up scheduled', message: dto.description + ' · due ' + new Date(dto.nextDueAt).toLocaleDateString(), href: '/app/livestock', severity: 'INFO', source: 'livestock', dedupeKey: 'livestock-follow-up:' + record.id });
+      const record = await tx.livestockRecord.create({ data: {
+        livestockId,
+        createdBy: userId,
+        type: data.type as LivestockRecordType,
+        description: data.description as string,
+        quantity: data.quantity as number | undefined,
+        unit: data.unit as string | undefined,
+        reference: data.reference as string | undefined,
+        notes: data.notes as string | undefined,
+        recordedAt: data.recordedAt as Date,
+        nextDueAt: data.nextDueAt as Date | undefined,
+      } });
+      await this.audit.createInTransaction(tx, { actorId: userId, action: 'CREATE', resourceType: 'livestockRecord', resourceId: record.id, description: 'Livestock operational record added', metadata: { livestockId, type: data.type as string, recordedAt: record.recordedAt.toISOString() } });
+      if (data.nextDueAt instanceof Date) await NotificationsService.createInTransaction(tx, { userId: animal.ownerId, type: 'LIVESTOCK_FOLLOW_UP', title: 'Livestock follow-up scheduled', message: String(data.description) + ' · due ' + data.nextDueAt.toLocaleDateString(), href: '/app/livestock', severity: 'INFO', source: 'livestock', dedupeKey: 'livestock-follow-up:' + record.id });
       return record;
     });
   }

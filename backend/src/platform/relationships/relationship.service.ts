@@ -114,7 +114,9 @@ export class ResourceRelationshipService {
       issuer?: string;
     },
     existingEvidenceId?: string,
+    actorUserId?: string,
   ) {
+    const recordedBy = actorUserId ?? sourceUserId;
     const current = await tx.resourceRelationship.findFirst({
       where: {
         resourceType,
@@ -185,8 +187,8 @@ export class ResourceRelationshipService {
           referenceValue: evidenceInput!.referenceValue,
           documentNumber: evidenceInput!.documentNumber,
           issuer: evidenceInput!.issuer,
-          createdBy: sourceUserId,
-          updatedBy: sourceUserId,
+          createdBy: recordedBy,
+          updatedBy: recordedBy,
         },
       });
 
@@ -214,8 +216,8 @@ export class ResourceRelationshipService {
             status: ResourceRelationshipStatus.ACTIVE,
             validFrom: effectiveAt,
             validUntil: this.defaultValidUntil(effectiveAt),
-            createdBy: sourceUserId,
-            updatedBy: sourceUserId,
+            createdBy: recordedBy,
+            updatedBy: recordedBy,
             evidenceId: evidence.id,
           },
         });
@@ -234,8 +236,8 @@ export class ResourceRelationshipService {
           reason: reason ?? 'Ownership transferred',
           transactionId,
           evidenceId: evidence.id,
-          createdBy: sourceUserId,
-          updatedBy: sourceUserId,
+          createdBy: recordedBy,
+          updatedBy: recordedBy,
         },
       });
 
@@ -281,8 +283,8 @@ export class ResourceRelationshipService {
         effectiveAt,
         reason: reason ?? 'Ownership transferred',
         transactionId,
-        createdBy: sourceUserId,
-        updatedBy: sourceUserId,
+        createdBy: recordedBy,
+        updatedBy: recordedBy,
       },
     });
 

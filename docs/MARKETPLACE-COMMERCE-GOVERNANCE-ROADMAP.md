@@ -462,3 +462,28 @@ Release blocker remains: the DB contains successful 20261004110000_god_mode_auth
 - Next active work package is Gate 1: Platform / Registry / Authorization / Admin, per the canonical module execution plan. Do not divert to AI or later breadth before Gate 1 closure.
 - Live payment capture, refunds, payouts and tax remittance remain disabled pending provider, security, legal and accounting review; code promotion does not authorize real money movement.
 - Existing .cto-backup/ and source-level recovery files remain preserved and were not included in the commit.\n
+## RFQ lifecycle hardening — 2026-11-15 01:58 IST
+
+- Buyer RFQ decision status is now explicitly allowlisted to ACCEPTED/REJECTED at the service boundary, in addition to DTO validation. Unsupported values fail before quotation lookup or transaction entry.
+- Seller quotation expiry is now rechecked inside the atomic conditional response claim (SUBMITTED and validUntil null/future). This closes the time-of-check/time-of-use expiry race between preflight validation and transaction update.
+- Regression coverage added for unsupported status rejection and expiry-race rejection. Marketplace RFQ lifecycle suite: 12/12 passed.
+- No migration or live database mutation. No payment, payout or tax behavior enabled. This is a focused hardening increment, not a claim that the entire Marketplace module is complete.
+
+## Marketplace regression follow-up — 2026-11-15 02:00 IST
+
+- Five-suite focused Marketplace regression initially surfaced one stale assertion in the legacy social-features test after the new atomic quotation-expiry condition was added. The test expectation was updated to assert the new conditional WHERE clause.
+- Rerun result: 5/5 suites passed, 123/123 tests passed (Marketplace service, RFQ lifecycle, Shop/shopping, settlement, social features).
+- Backend Nest build is running as the next verification gate; record its exit status only after process completion.
+- RFQ decision hardening remains local and unpromoted. No migrations, live database writes, payment capture, payout or tax activation.
+
+
+## 2026-11-15 — Marketplace lifecycle concurrency hardening
+
+- Review moderation now uses a conditional status claim; competing moderation decisions cannot silently overwrite one another or emit a false audit.
+- Sandbox payment webhook processing now conditionally claims the observed payment state before creating the payment event, ledger entries or audit. Concurrent stale events fail closed.
+- RFQ semantic review confirmed buyer/seller boundaries, Registry validation, expiry checks, serializable transaction handling, atomic award/cancel claims, and explicit separation between an RFQ award and an order/payment.
+- Regression after these changes: 5 focused suites / 125 tests passed (Marketplace service, RFQ, shopping/Store, settlement and social features).
+- Sandbox payments remain simulation-only; no real funds movement or production payment activation is introduced.
+
+- Follow-up audit found the same stale-state race in the sandbox refund webhook; it now claims REQUESTED state conditionally before writing the refund event, ledger reversal or audit. The chargeback webhook already used a conditional OPEN-state claim.
+- Expanded focused Marketplace regression after the refund fix: 6 suites / 139 tests passed, including the dedicated sandbox payment suite.

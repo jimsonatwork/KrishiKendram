@@ -453,6 +453,98 @@ describe('PermissionService', () => {
     });
   });
 
+  describe('reconcileRegistryPermissionsInTransaction', () => {
+    it('creates only missing declared permission records and never assigns roles', async () => {
+      registry.getAll.mockReturnValue([
+        {
+          name: 'farmReport',
+          module: 'reports',
+          capabilities: [
+            { action: 'READ', scopes: ['OWN', 'FARM'] },
+            { action: 'EXPORT', scopes: ['OWN', 'FARM'] },
+          ],
+        },
+      ]);
+      const tx = {
+        permission: {
+          findMany: jest.fn().mockResolvedValue([
+            { module: 'reports', resource: 'farmReport', action: 'READ', scope: 'OWN' },
+            { module: 'reports', resource: 'farmReport', action: 'READ', scope: 'FARM' },
+          ]),
+          create: jest.fn()
+            .mockResolvedValueOnce({ id: 'export-own' })
+            .mockResolvedValueOnce({ id: 'export-farm' }),
+        },
+      };
+
+      const created = await service.reconcileRegistryPermissionsInTransaction(tx as any);
+
+      expect(created).toEqual([
+        { id: 'export-own', module: 'reports', resource: 'farmReport', action: 'EXPORT', scope: 'OWN' },
+        { id: 'export-farm', module: 'reports', resource: 'farmReport', action: 'EXPORT', scope: 'FARM' },
+      ]);
+      expect(tx.permission.create).toHaveBeenCalledTimes(2);
+      expect(prisma.rolePermission.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Registry role-grant reconciliation', () => {
+    it('reports missing declared role grants and preserves extra grants for review', async () => {
+      registry.getAll.mockReturnValue([{
+        name: 'marketplaceOrder', module: 'marketplace', capabilities: [{
+          action: 'CREATE', scopes: ['OWN'], roleGrants: { OWN: [UserRole.BUYER, UserRole.MERCHANT] },
+        }],
+      }]);
+      prisma.permission.findMany.mockResolvedValue([{
+        id: 'order-create-own', module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN',
+        rolePermissions: [{ role: UserRole.BUYER }, { role: UserRole.AUDITOR }],
+      }]);
+
+      const result = await service.getRegistryRoleGrantReconciliation();
+
+      expect(result.summary).toEqual({ declaredRoleGrantCount: 2, persistedRoleGrantCount: 2, coveredCount: 1, missingCount: 1, staleCount: 1 });
+      expect(result.missing).toMatchObject([{ role: UserRole.MERCHANT, persisted: false, permissionId: 'order-create-own' }]);
+      expect(result.stale).toMatchObject([{ role: UserRole.AUDITOR, disposition: 'PRESERVE_UNTIL_REVIEW' }]);
+    });
+
+    it('creates only missing declared role grants inside the supplied transaction', async () => {
+      registry.getAll.mockReturnValue([{
+        name: 'marketplaceOrder', module: 'marketplace', capabilities: [{
+          action: 'CREATE', scopes: ['OWN'], roleGrants: { OWN: [UserRole.BUYER, UserRole.MERCHANT] },
+        }],
+      }]);
+      const tx = {
+        permission: { findMany: jest.fn().mockResolvedValue([{
+          id: 'order-create-own', module: 'marketplace', resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN',
+          rolePermissions: [{ role: UserRole.BUYER }],
+        }]) },
+        rolePermission: { create: jest.fn().mockResolvedValue({ id: 'role-grant-merchant' }) },
+      };
+
+      const created = await service.reconcileRegistryRoleGrantsInTransaction(tx as any);
+
+      expect(created).toEqual([{
+        id: 'role-grant-merchant', permissionId: 'order-create-own', module: 'marketplace',
+        resource: 'marketplaceOrder', action: 'CREATE', scope: 'OWN', role: UserRole.MERCHANT,
+      }]);
+      expect(tx.rolePermission.create).toHaveBeenCalledTimes(1);
+      expect(tx.rolePermission.create).toHaveBeenCalledWith({
+        data: { permissionId: 'order-create-own', role: UserRole.MERCHANT }, select: { id: true },
+      });
+    });
+
+    it('fails closed when a declared role grant has no persisted permission row', async () => {
+      registry.getAll.mockReturnValue([{
+        name: 'marketplaceOrder', module: 'marketplace', capabilities: [{
+          action: 'CREATE', scopes: ['OWN'], roleGrants: { OWN: [UserRole.BUYER] },
+        }],
+      }]);
+      const tx = { permission: { findMany: jest.fn().mockResolvedValue([]) }, rolePermission: { create: jest.fn() } };
+      await expect(service.reconcileRegistryRoleGrantsInTransaction(tx as any)).rejects.toThrow('reconcile permission declarations first');
+      expect(tx.rolePermission.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('reconcileRolePermissions', () => {
     it('does not create a duplicate role permission', async () => {
       prisma.rolePermission.findFirst.mockResolvedValue({
@@ -489,6 +581,28 @@ describe('PermissionService', () => {
           permissionId: 'permission-1',
         },
       });
+    });
+  });
+
+  describe('listForAdministration', () => {
+    it('marks stale persisted permissions as inactive without removing their audit evidence', async () => {
+      prisma.permission.findMany.mockResolvedValue([
+        { id: 'declared', module: 'farms', section: null, resource: 'crop', action: 'READ', scope: 'FARM', inherited: true, rolePermissions: [], fieldPermissions: [] },
+        { id: 'stale', module: 'farms', section: null, resource: 'farmRecord', action: 'DELETE', scope: 'FARM', inherited: true, rolePermissions: [{ role: UserRole.FARMER }], fieldPermissions: [] },
+        { id: 'wildcard', module: 'platform', section: null, resource: null, action: 'READ', scope: 'GLOBAL', inherited: false, rolePermissions: [], fieldPermissions: [] },
+      ]);
+      registry.get
+        .mockReturnValueOnce({ name: 'crop', module: 'farms', capabilities: [{ action: 'READ', scopes: ['FARM'] }] })
+        .mockReturnValueOnce(undefined);
+
+      const result = await service.listForAdministration();
+
+      expect(result.map((item) => [item.id, item.registryDeclared])).toEqual([
+        ['declared', true],
+        ['stale', false],
+        ['wildcard', true],
+      ]);
+      expect(result[1].rolePermissions).toEqual([{ role: UserRole.FARMER }]);
     });
   });
 

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -24,7 +24,13 @@ export class CredentialArtifactService {
     };
   }
 
-  async updateSettings(_input: { createPatternFile?: boolean; createPasswordFile?: boolean }) {
+  async updateSettings(input: { createPatternFile?: boolean; createPasswordFile?: boolean }) {
+    if (
+      (input.createPatternFile !== undefined && input.createPatternFile !== false) ||
+      (input.createPasswordFile !== undefined && input.createPasswordFile !== true)
+    ) {
+      throw new ForbiddenException('Canonical God Mode credential artifacts are immutable and cannot be reconfigured.');
+    }
     return this.getSettings();
   }
 

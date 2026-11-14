@@ -210,6 +210,25 @@ describe('AuthService - centralized field policy', () => {
       prisma.user.create,
     ).not.toHaveBeenCalled();
   });
+  it('invalidates the refresh token and records logout in the same transaction', async () => {
+    prisma.user.update.mockResolvedValue({ id: 'user-1' });
+
+    await expect(service.logout('user-1')).resolves.toEqual({ message: 'Logged out successfully' });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { refreshTokenHash: null, lastSeenAt: expect.any(Date) },
+    });
+    expect(auditService.createInTransaction).toHaveBeenCalledWith(prisma, {
+      actorId: 'user-1',
+      action: 'LOGOUT',
+      resourceType: 'USER',
+      resourceId: 'user-1',
+      description: 'User logged out',
+    });
+  });
+
   it('updates lastSeenAt and returns the safe current user profile', async () => {
     const lastSeenAt = new Date();
 

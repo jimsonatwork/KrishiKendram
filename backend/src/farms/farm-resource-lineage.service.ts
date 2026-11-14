@@ -304,9 +304,9 @@ export class FarmResourceLineageService {
         'Only quantified farm assets can be split.',
       );
     }
-    if (dto.quantity >= asset.quantity) {
+    if (!Number.isFinite(dto.quantity) || dto.quantity <= 0 || dto.quantity >= asset.quantity) {
       throw new BadRequestException(
-        'Split quantity must be less than the source asset quantity.',
+        'Split quantity must be greater than zero and less than the source asset quantity.',
       );
     }
 

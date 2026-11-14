@@ -224,6 +224,7 @@ export class FarmResourceLifecycleService {
       'farm',
       farmId,
       ownerId,
+      userId,
       dto,
       relationship?.validFrom ?? farm.createdAt,
       async (tx) =>
@@ -283,6 +284,7 @@ export class FarmResourceLifecycleService {
       'farmAsset',
       assetId,
       ownerId,
+      userId,
       dto,
       relationship?.validFrom ?? new Date(0),
       async (tx) =>
@@ -297,6 +299,7 @@ export class FarmResourceLifecycleService {
     resourceType: string,
     resourceId: string,
     sourceUserId: string,
+    actorUserId: string,
     dto: TransferResourceDto,
     minimumEffectiveAt: Date,
     persistResource: (tx: any) => Promise<unknown>,
@@ -360,12 +363,14 @@ export class FarmResourceLifecycleService {
         dto.reason,
         dto.transactionId,
         evidenceInput,
+        undefined,
+        actorUserId,
       );
 
       const resource = await persistResource(tx);
 
       await this.audit.createInTransaction(tx, {
-        actorId: sourceUserId,
+        actorId: actorUserId,
         action: 'RESOURCE_TRANSFERRED',
         resourceType,
         resourceId,

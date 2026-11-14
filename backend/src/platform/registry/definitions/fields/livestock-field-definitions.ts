@@ -1,17 +1,17 @@
 import { FieldDefinition } from '../../field-definition.interface';
 
-const stringField = (name: string, description: string, required = false): FieldDefinition => ({
+const stringField = (name: string, description: string): FieldDefinition => ({
   name,
   type: 'string',
   description,
-  validation: { required, maxLength: 200 },
+  validation: { required: false, maxLength: 200 },
   normalization: { trim: true },
   overrideMode: 'EXTENDABLE',
   overridableValidation: ['required', 'minLength', 'maxLength', 'pattern'],
 });
 
 export const LIVESTOCK_FIELD_DEFINITIONS: readonly FieldDefinition[] = [
-  stringField('livestockSpecies', 'Livestock species.', true),
+  stringField('livestockSpecies', 'Livestock species.'),
   stringField('livestockName', 'Livestock display name.'),
   stringField('livestockTag', 'Livestock tag or identifier.'),
   stringField('livestockBreed', 'Livestock breed.'),
@@ -28,11 +28,9 @@ export const LIVESTOCK_FIELD_DEFINITIONS: readonly FieldDefinition[] = [
   },
   {
     name: 'livestockAcquiredAt',
-    type: 'datetime',
-    description: 'Livestock acquisition timestamp.',
+    type: 'date',
+    description: 'Livestock acquisition date.',
     validation: { required: false },
-    normalization: { trim: true },
-    overrideMode: 'EXTENDABLE',
-    overridableValidation: ['required', 'minLength', 'maxLength', 'pattern'],
+    overrideMode: 'FIXED',
   },
 ];

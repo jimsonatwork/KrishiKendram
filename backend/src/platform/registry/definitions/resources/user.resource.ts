@@ -78,7 +78,7 @@ export const userResource: ResourceDefinition = {
   capabilities: [
     {
       action: AuthorizationAction.READ,
-      scopes: [AuthorizationScope.GLOBAL],
+      scopes: [AuthorizationScope.GLOBAL, AuthorizationScope.OWN],
     },
     {
       action: AuthorizationAction.CREATE,
@@ -115,6 +115,7 @@ export const userResource: ResourceDefinition = {
 
   scopes: [
     'GLOBAL',
+    'OWN',
   ],
 
   softDelete: true,

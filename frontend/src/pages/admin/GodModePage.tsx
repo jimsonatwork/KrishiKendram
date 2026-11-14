@@ -71,8 +71,12 @@ async function requestJson<T>(token: string, path: string, method: 'PATCH' | 'PO
   return result as T
 }
 
-async function requestModelApi<T>(token: string, path = '', method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  const response = await fetch(MODEL_BASE + path, { method, headers: { Authorization: 'Bearer ' + token } })
+async function requestModelApi<T>(token: string, path = '', method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(MODEL_BASE + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
   const result = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof result.message === 'string' ? result.message : response.status + ' ' + response.statusText)
   return result as T
@@ -91,10 +95,15 @@ export function GodModePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [snapshots, setSnapshots] = useState<GodSnapshot[]>([])
+  const [configProposalText, setConfigProposalText] = useState('')
+  const [configApprovalReason, setConfigApprovalReason] = useState('')
+  const [configApprovalMessage, setConfigApprovalMessage] = useState('')
+  const [configApprovalBusy, setConfigApprovalBusy] = useState(false)
   const [aiControlPlane, setAiControlPlane] = useState<AiControlPlane | null>(null)
   const [aiModels, setAiModels] = useState<AiModelStatus | null>(null)
   const [aiModelsBusy, setAiModelsBusy] = useState(false)
   const [aiModelsMessage, setAiModelsMessage] = useState('')
+  const [aiModelChangeReason, setAiModelChangeReason] = useState('')
   const [aiFileKey, setAiFileKey] = useState('providerInventory')
   const [aiFileText, setAiFileText] = useState('')
   const [aiFileRevision, setAiFileRevision] = useState('')
@@ -114,7 +123,7 @@ export function GodModePage() {
       try { setAiControlPlane(await request<AiControlPlane>(token, '/ai-control-plane')) } catch { setAiControlPlane(null) }
       try { setAiModels(await requestModelApi<AiModelStatus>(token)) } catch { setAiModels(null) }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to load system-control configuration.')
+      setError(cause instanceof Error ? cause.message : 'Unable to load God Mode configuration.')
     } finally { setLoading(false) }
   }
 
@@ -124,6 +133,32 @@ export function GodModePage() {
     void request<GodSnapshot[]>(token, '/configuration/' + encodeURIComponent(selected.stableId) + '/snapshots').then(setSnapshots).catch(() => setSnapshots([]))
   }, [token, selected?.stableId, selected?.version])
 
+  useEffect(() => {
+    setConfigProposalText(selected ? JSON.stringify(selected.currentValue, null, 2) : '')
+    setConfigApprovalReason('')
+    setConfigApprovalMessage('')
+  }, [selected?.stableId, selected?.version])
+
+  const requestConfigurationApproval = async (action: 'UPDATE' | 'ROLLBACK', targetSnapshotVersion?: number) => {
+    if (!token || !selected) return
+    const reason = configApprovalReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setConfigApprovalMessage('Enter a meaningful request reason between 8 and 500 characters.')
+      return
+    }
+    setConfigApprovalBusy(true); setConfigApprovalMessage('')
+    try {
+      const value = action === 'UPDATE' ? JSON.parse(configProposalText) as unknown : undefined
+      await requestJson(token, '/configuration/' + encodeURIComponent(selected.stableId) + '/approval-requests', 'POST', {
+        action, value, targetSnapshotVersion, reason,
+      })
+      setConfigApprovalReason('')
+      setConfigApprovalMessage('Approval request submitted. A different active administrative Super Admin must review it.')
+    } catch (cause) {
+      setConfigApprovalMessage(cause instanceof Error ? cause.message : 'Unable to submit configuration approval request.')
+    } finally { setConfigApprovalBusy(false) }
+  }
+
   const categories = useMemo(() => {
     const grouped = new Map<string, GodConfig[]>()
     for (const item of items) grouped.set(item.category, [...(grouped.get(item.category) ?? []), item])
@@ -132,10 +167,16 @@ export function GodModePage() {
 
   const changeModelLink = async (modelId: string, action: 'link' | 'unlink' | 'activate' | 'evaluate') => {
     if (!token) return
+    const reason = aiModelChangeReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setAiModelsMessage('Enter a meaningful reason between 8 and 500 characters before changing model connections.')
+      return
+    }
     setAiModelsBusy(true); setAiModelsMessage('')
     try {
-      await requestModelApi(token, '/' + encodeURIComponent(modelId) + '/' + action, 'POST')
+      await requestModelApi(token, '/' + encodeURIComponent(modelId) + '/' + action, 'POST', { reason })
       setAiModels(await requestModelApi<AiModelStatus>(token))
+      setAiModelChangeReason('')
       setAiModelsMessage(action === 'activate' ? 'Production model changed after approval. Module contracts were not changed.' : action === 'evaluate' ? 'Model selected for benchmarking only. The live model and module contracts were not changed.' : action === 'link' ? 'Model linked. It was not downloaded or activated.' : 'Model unlinked. Model files and conversation history were preserved.')
     } catch (cause) {
       setAiModelsMessage(cause instanceof Error ? cause.message : 'Model connection change failed.')
@@ -188,7 +229,7 @@ export function GodModePage() {
   return <div className="space-y-5">
     <section className="rounded-2xl border bg-card p-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shield className="size-4" />System Control</div><h1 className="mt-1 text-2xl font-semibold tracking-tight">KrishiKendram Control Root</h1><p className="mt-1 max-w-3xl text-sm text-muted-foreground">Canonical control registry across the platform. This surface reads the backend registry and does not create a parallel configuration source.</p></div>
+        <div><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary"><Shield className="size-4" />God Mode</div><h1 className="mt-1 text-2xl font-semibold tracking-tight">KrishiKendram Control Root</h1><p className="mt-1 max-w-3xl text-sm text-muted-foreground">Canonical control registry across the platform. This surface reads the backend registry and does not create a parallel configuration source.</p></div>
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />Refresh</Button>
       </div>
     </section>
@@ -210,8 +251,13 @@ export function GodModePage() {
         <div className="rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Model connections</h3><p className="mt-1 text-xs text-muted-foreground">Link/unlink models and select evaluation candidates here. Evaluation selection never changes the live model. Production switching is blocked until a model is explicitly approved.</p></div><Button variant="outline" size="sm" onClick={() => { if (token) void requestModelApi<AiModelStatus>(token).then(setAiModels).catch((cause) => setAiModelsMessage(cause instanceof Error ? cause.message : 'Unable to refresh model links.')) }} disabled={aiModelsBusy}>Refresh models</Button></div>
           {aiModels ? <><div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="rounded-md border px-2 py-1">Active: {aiModels.activeModelId}</span><span className="rounded-md border px-2 py-1">Local Ollama: {aiModels.runtimeReachable ? 'reachable' : 'unavailable'}</span><span className="rounded-md border px-2 py-1">Cloud fallback: disabled</span></div>
-            <div className="mt-3 space-y-2">{aiModels.models.map((model) => <div key={model.modelId} className="rounded-lg border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><div className="text-sm font-semibold">{model.displayName}</div><code className="text-[11px] text-muted-foreground">{model.modelId}</code></div><div className="flex flex-wrap gap-1 text-[10px]">{model.active && <span className="rounded-md border px-2 py-1">LIVE SELECTION</span>}{aiModels.evaluationModelId === model.modelId && <span className="rounded-md border px-2 py-1">EVALUATION ONLY</span>}<span className="rounded-md border px-2 py-1">{model.linked ? 'LINKED' : 'UNLINKED'}</span><span className="rounded-md border px-2 py-1">{model.installed ? 'INSTALLED' : 'NOT INSTALLED'}</span></div></div><div className="mt-3 flex flex-wrap gap-2">{model.linked && !model.active && !model.productionReady && <Button size="sm" variant="outline" disabled={aiModelsBusy || !model.installed || !aiModels.runtimeReachable} onClick={() => void changeModelLink(model.modelId, 'evaluate')}>{aiModels.evaluationModelId === model.modelId ? 'Selected for evaluation' : 'Select for evaluation'}</Button>}{model.linked && !model.active && model.productionReady && <Button size="sm" variant="outline" disabled={aiModelsBusy || !model.installed || !aiModels.runtimeReachable} onClick={() => void changeModelLink(model.modelId, 'activate')}>Activate approved model</Button>}{model.linked && !model.active && <Button size="sm" variant="outline" disabled={aiModelsBusy} onClick={() => void changeModelLink(model.modelId, 'unlink')}>Unlink</Button>}{!model.linked && <Button size="sm" variant="outline" disabled={aiModelsBusy} onClick={() => void changeModelLink(model.modelId, 'link')}>Link model</Button>}</div></div>)}</div>
-          </> : <p className="mt-3 text-sm text-muted-foreground">Model connection controls are unavailable. This is restricted to the protected system authority.</p>}
+            <div className="mt-3 space-y-1">
+              <label htmlFor="ai-model-change-reason" className="text-xs font-medium">Reason for model registry change</label>
+              <input id="ai-model-change-reason" type="text" maxLength={500} value={aiModelChangeReason} onChange={(event) => setAiModelChangeReason(event.target.value)} placeholder="Explain why this model connection or selection is changing" className="w-full rounded-md border bg-background px-3 py-2 text-sm" />
+              <p className="text-[11px] text-muted-foreground">Required for every link, unlink, evaluation and activation action (8–500 characters).</p>
+            </div>
+            <div className="mt-3 space-y-2">{aiModels.models.map((model) => <div key={model.modelId} className="rounded-lg border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><div className="text-sm font-semibold">{model.displayName}</div><code className="text-[11px] text-muted-foreground">{model.modelId}</code></div><div className="flex flex-wrap gap-1 text-[10px]">{model.active && <span className="rounded-md border px-2 py-1">LIVE SELECTION</span>}{aiModels.evaluationModelId === model.modelId && <span className="rounded-md border px-2 py-1">EVALUATION ONLY</span>}<span className="rounded-md border px-2 py-1">{model.linked ? 'LINKED' : 'UNLINKED'}</span><span className="rounded-md border px-2 py-1">{model.installed ? 'INSTALLED' : 'NOT INSTALLED'}</span></div></div><div className="mt-3 flex flex-wrap gap-2">{model.linked && !model.active && !model.productionReady && <Button size="sm" variant="outline" disabled={aiModelsBusy || !model.installed || !aiModels.runtimeReachable || aiModelChangeReason.trim().length < 8} onClick={() => void changeModelLink(model.modelId, 'evaluate')}>{aiModels.evaluationModelId === model.modelId ? 'Selected for evaluation' : 'Select for evaluation'}</Button>}{model.linked && !model.active && model.productionReady && <Button size="sm" variant="outline" disabled={aiModelsBusy || !model.installed || !aiModels.runtimeReachable || aiModelChangeReason.trim().length < 8} onClick={() => void changeModelLink(model.modelId, 'activate')}>Activate approved model</Button>}{model.linked && !model.active && <Button size="sm" variant="outline" disabled={aiModelsBusy || aiModelChangeReason.trim().length < 8} onClick={() => void changeModelLink(model.modelId, 'unlink')}>Unlink</Button>}{!model.linked && <Button size="sm" variant="outline" disabled={aiModelsBusy || aiModelChangeReason.trim().length < 8} onClick={() => void changeModelLink(model.modelId, 'link')}>Link model</Button>}</div></div>)}</div>
+          </> : <p className="mt-3 text-sm text-muted-foreground">Model connection controls are unavailable. This is restricted to the canonical God Mode identity.</p>}
           {aiModelsMessage && <p role="status" className="mt-3 break-words rounded-lg border p-3 text-xs">{aiModelsMessage}</p>}
         </div>
         <div className="rounded-xl border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Health & installation-path diagnostics</h3><span className="rounded-md border px-2 py-1 text-[10px]">{aiControlPlane.healthDiagnostics?.probeMode ?? 'Diagnostics unavailable'}</span></div>
@@ -220,7 +266,7 @@ export function GodModePage() {
           <div className="mt-3 grid gap-3 xl:grid-cols-2"><div><h4 className="text-sm font-medium">Providers</h4><div className="mt-2 space-y-2">{aiControlPlane.healthDiagnostics.providers.map((provider) => <div key={provider.providerId} className="rounded-lg border p-3"><div className="flex flex-wrap justify-between gap-2"><span className="text-xs font-semibold">{provider.providerId}</span><span className="text-xs text-muted-foreground">{provider.ready ? 'Ready' : 'Not production-ready'}</span></div><div className="mt-2 text-xs text-muted-foreground">Implementation: {provider.implementation.status} · Contract: {provider.contract.status}</div><div className="mt-1 break-all text-[11px] text-muted-foreground">{provider.implementation.declaredPath ?? 'No implementation path'}</div></div>)}</div></div><div><h4 className="text-sm font-medium">Runtimes</h4><div className="mt-2 space-y-2">{aiControlPlane.healthDiagnostics.runtimes.map((runtime) => <div key={runtime.runtimeId} className="rounded-lg border p-3"><div className="flex flex-wrap justify-between gap-2"><span className="text-xs font-semibold">{runtime.runtimeId}</span><span className="text-xs text-muted-foreground">{runtime.ready ? 'Healthy' : 'Not health-verified'}</span></div><div className="mt-2 text-xs text-muted-foreground">Declared: {runtime.declaredStatus} · Health: {runtime.declaredHealthStatus}</div><div className="mt-1 break-all text-[11px] text-muted-foreground">{runtime.implementation.declaredPath ?? 'No implementation path'}</div></div>)}</div></div></div></>}
         </div>
         <div className="rounded-xl border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Governed AI configuration editor</h3><p className="mt-1 text-xs text-muted-foreground">Only registered JSON inventories and module contracts are editable. Each save requires the current revision, a reason, schema checks, a snapshot and an audit event.</p></div><span className="rounded-md border px-2 py-1 text-[10px]">System authority only</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Governed AI configuration editor</h3><p className="mt-1 text-xs text-muted-foreground">Only registered JSON inventories and module contracts are editable. Each save requires the current revision, a reason, schema checks, a snapshot and an audit event.</p></div><span className="rounded-md border px-2 py-1 text-[10px]">God Mode only</span></div>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
             <select className="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm" value={aiFileKey} onChange={(event) => { setAiFileKey(event.target.value); setAiFileText(''); setAiFileRevision(''); setAiFileMessage('') }}>
               <option value="providerInventory">Provider inventory</option><option value="runtimeInventory">Runtime inventory</option><option value="policyIndex">AI policy index</option><option value="evaluationIndex">Evaluation index</option><option value="cloudConnectionPolicy">Cloud connection policy (disabled)</option>
@@ -257,9 +303,19 @@ export function GodModePage() {
         <div className="flex items-start justify-between gap-4"><div><div className="text-xs uppercase tracking-wider text-muted-foreground">{selected.category}</div><h2 className="mt-1 text-xl font-semibold">{selected.name}</h2><p className="mt-1 text-sm text-muted-foreground">{selected.description}</p></div><span className="rounded-lg border px-2 py-1 text-[11px] uppercase">{selected.riskLevel}</span></div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">{[['Stable ID', selected.stableId], ['Lifecycle', selected.lifecycle], ['Version', String(selected.version)], ['Owner', selected.ownerSource], ['Editable', selected.editable ? 'Yes' : 'Metadata only'], ['God only', selected.godOnly ? 'Yes' : 'No'], ['Restart required', selected.restartRequired ? 'Yes' : 'No'], ['Approval required', selected.approvalRequired ? 'Yes' : 'No']].map(([label, value]) => <div key={label} className="rounded-xl border p-3"><div className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div><div className="mt-1 text-sm font-medium">{value}</div></div>)}</div>
         <div className="mt-4 rounded-xl border bg-muted/20 p-4"><div className="flex items-center gap-2 text-sm font-medium"><SlidersHorizontal className="size-4" />Current canonical value</div><pre className="mt-3 max-h-52 overflow-auto text-xs">{JSON.stringify(selected.currentValue, null, 2)}</pre></div>
+        {selected.editable && selected.approvalRequired && <div className="mt-4 rounded-xl border border-amber-500/30 p-4">
+          <h3 className="font-semibold">Independent approval required</h3>
+          <p className="mt-1 text-xs text-muted-foreground">This high-risk configuration cannot be changed directly. Submit a version-bound proposal for a different active administrative Super Admin to review.</p>
+          <label className="mt-3 block text-xs font-medium">Proposed configuration value (JSON)</label>
+          <textarea aria-label="Proposed configuration value" className="mt-1 min-h-40 w-full rounded-lg border bg-background p-3 font-mono text-xs" spellCheck={false} value={configProposalText} onChange={(event) => setConfigProposalText(event.target.value)} />
+          <label className="mt-3 block text-xs font-medium">Reason for change (8-500 characters)</label>
+          <input value={configApprovalReason} onChange={(event) => setConfigApprovalReason(event.target.value)} maxLength={500} className="mt-1 h-10 w-full rounded-lg border bg-background px-3 text-sm" placeholder="Explain the operational need and impact" />
+          <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={configApprovalBusy || configApprovalReason.trim().length < 8 || !configProposalText.trim()} onClick={() => void requestConfigurationApproval('UPDATE')}>{configApprovalBusy ? 'Submitting...' : 'Request change approval'}</Button>{snapshots.filter((snapshot) => snapshot.version < selected.version).slice(0, 4).map((snapshot) => <Button key={snapshot.id} size="sm" variant="outline" disabled={configApprovalBusy || configApprovalReason.trim().length < 8} onClick={() => void requestConfigurationApproval('ROLLBACK', snapshot.version)}>Request rollback to v{snapshot.version}</Button>)}</div>
+          {configApprovalMessage && <p role="status" className="mt-3 rounded-lg border p-3 text-xs">{configApprovalMessage}</p>}
+        </div>}
         <div className="mt-4 rounded-xl border p-4"><div className="flex items-center gap-2 text-sm font-medium"><History className="size-4" />Snapshots & recovery history</div>{snapshots.length ? <div className="mt-3 space-y-2">{snapshots.slice(0, 8).map((snapshot) => <div key={snapshot.id} className="flex items-center justify-between rounded-lg border px-3 py-2 text-xs"><span>Version {snapshot.version} · {snapshot.reason ?? 'snapshot'}</span><span className="text-muted-foreground">{new Date(snapshot.createdAt).toLocaleString()}</span></div>)}</div> : <div className="mt-2 text-xs text-muted-foreground">No pre-change snapshots recorded yet.</div>}</div>
         <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">{selected.editable ? <><CheckCircle2 className="size-4 text-emerald-500" />Governed updates are available through the protected API.</> : <><TriangleAlert className="size-4 text-amber-500" />This entry is metadata-only until its control contract is implemented.</>}</div>
-      </> : <div className="py-20 text-center text-sm text-muted-foreground">Select a system-control domain.</div>}</section>
+      </> : <div className="py-20 text-center text-sm text-muted-foreground">Select a God Mode domain.</div>}</section>
     </div>
   </div>
 }

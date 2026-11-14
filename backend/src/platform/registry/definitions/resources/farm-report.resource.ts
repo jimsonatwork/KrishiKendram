@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import { AuthorizationAction, AuthorizationScope } from '../../../authorization/authorization.types';
 import { ResourceDefinition } from '../../resource-definition.interface';
 
@@ -15,8 +16,8 @@ export const farmReportResource: ResourceDefinition = {
   sortableFields: ['generatedAt'],
   defaultSort: 'generatedAt:desc',
   capabilities: [
-    { action: AuthorizationAction.READ, scopes: [AuthorizationScope.OWN, AuthorizationScope.FARM] },
-    { action: AuthorizationAction.EXPORT, scopes: [AuthorizationScope.OWN, AuthorizationScope.FARM] },
+    { action: AuthorizationAction.READ, scopes: [AuthorizationScope.OWN, AuthorizationScope.FARM], roleGrants: { [AuthorizationScope.FARM]: [UserRole.FARMER] } },
+    { action: AuthorizationAction.EXPORT, scopes: [AuthorizationScope.OWN, AuthorizationScope.FARM], roleGrants: { [AuthorizationScope.FARM]: [UserRole.FARMER] } },
   ],
   permissions: ['READ', 'EXPORT'],
   scopes: ['OWN', 'FARM'],

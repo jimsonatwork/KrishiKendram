@@ -35,6 +35,44 @@ const DEFINITIONS = [
   ['ai.voice-and-conversation', 'AI Voice & Conversation', 'AI Voice and Conversation', 'Conversation, transcript retention, accessibility and cross-device session policy.', 'object', 'HIGH'],
 ] as const;
 
+type GodConfigurationRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+type GodConfigurationPolicy = {
+  stableId: string;
+  valueType: 'object';
+  riskLevel: GodConfigurationRiskLevel;
+  editable: boolean;
+  approvalRequired: boolean;
+  snapshotBeforeChange: boolean;
+  allowedKeys: readonly string[];
+  validate: (value: unknown) => boolean;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+// Fail closed: no generic God Configuration entry is mutable until its stable ID,
+// field schema, validator and approval policy are explicitly reviewed and allowlisted.
+const GOD_CONFIGURATION_MUTATION_ALLOWLIST = new Set<string>([]);
+
+const GOD_CONFIGURATION_POLICIES: Readonly<Record<string, GodConfigurationPolicy>> = Object.freeze(
+  Object.fromEntries(
+    DEFINITIONS.map(([stableId, , , , valueType, riskLevel]) => [
+      stableId,
+      {
+        stableId,
+        valueType,
+        riskLevel,
+        editable: false,
+        approvalRequired: riskLevel === 'HIGH' || riskLevel === 'CRITICAL',
+        snapshotBeforeChange: true,
+        allowedKeys: [],
+        validate: isPlainObject,
+      },
+    ]),
+  ),
+);
+
 @Injectable()
 export class GodConfigurationService {
   constructor(
@@ -43,8 +81,33 @@ export class GodConfigurationService {
     private readonly registry: RegistryService,
   ) {}
 
+  private getMutationPolicy(stableId: string): GodConfigurationPolicy {
+    const policy = GOD_CONFIGURATION_POLICIES[stableId];
+    if (!policy) {
+      throw new BadRequestException('Configuration ' + stableId + ' has no typed God Configuration policy.');
+    }
+    if (!GOD_CONFIGURATION_MUTATION_ALLOWLIST.has(stableId) || !policy.editable || policy.allowedKeys.length === 0) {
+      throw new BadRequestException('Configuration ' + stableId + ' is not on the approved God Configuration mutation allowlist.');
+    }
+    return policy;
+  }
+
+  private validatePolicyValue(policy: GodConfigurationPolicy, value: unknown): void {
+    if (!policy.validate(value)) {
+      throw new BadRequestException('Configuration ' + policy.stableId + ' must match its registered ' + policy.valueType + ' value schema.');
+    }
+    const objectValue = value as Record<string, unknown>;
+    const unsupported = Object.keys(objectValue).filter((key) => !policy.allowedKeys.includes(key));
+    if (unsupported.length > 0) {
+      throw new BadRequestException('Configuration ' + policy.stableId + ' contains unsupported field(s): ' + unsupported.join(', ') + '.');
+    }
+  }
+
   async onModuleInit(): Promise<void> {
-    for (const [stableId, category, name, description, valueType, riskLevel] of DEFINITIONS) {
+    for (const [stableId, category, name, description] of DEFINITIONS) {
+      const policy = GOD_CONFIGURATION_POLICIES[stableId];
+      if (!policy) throw new Error('Missing typed God Configuration policy for ' + stableId + '.');
+      const editable = policy.editable && GOD_CONFIGURATION_MUTATION_ALLOWLIST.has(stableId);
       await this.prisma.godConfiguration.upsert({
         where: { stableId },
         create: {
@@ -53,19 +116,24 @@ export class GodConfigurationService {
           name,
           description,
           currentValue: {},
-          valueType,
+          valueType: policy.valueType,
           defaultValue: {},
-          editable: false,
+          editable,
           godOnly: true,
-          riskLevel,
+          riskLevel: policy.riskLevel,
+          approvalRequired: policy.approvalRequired,
+          snapshotBeforeChange: policy.snapshotBeforeChange,
           ownerSource: 'GOD_MODE_ARCHITECTURE',
         },
         update: {
           category,
           name,
           description,
-          valueType,
-          riskLevel,
+          valueType: policy.valueType,
+          editable,
+          riskLevel: policy.riskLevel,
+          approvalRequired: policy.approvalRequired,
+          snapshotBeforeChange: policy.snapshotBeforeChange,
           ownerSource: 'GOD_MODE_ARCHITECTURE',
         },
       });
@@ -95,51 +163,244 @@ export class GodConfigurationService {
     return item;
   }
 
-  async update(stableId: string, value: unknown, actorId: string, reason?: string) {
-    const item = await this.prisma.godConfiguration.findUnique({ where: { stableId } });
-    if (!item) throw new NotFoundException(`God configuration ${stableId} not found.`);
-    if (!item.editable) throw new BadRequestException(`Configuration ${stableId} is metadata-only and cannot be changed yet.`);
-    if (item.godOnly === false) throw new BadRequestException('God-only registry items cannot be delegated by this endpoint.');
+  async update(stableId: string, value: unknown, actorId: string, reason: string) {
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful God configuration change reason (8-500 characters) is required.');
+    }
+    const policy = this.getMutationPolicy(stableId);
+    this.validatePolicyValue(policy, value);
+    if (policy.approvalRequired) {
+      throw new BadRequestException(`Configuration ${stableId} requires independent approval; submit a version-bound proposal before changing it.`);
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.godConfiguration.findUnique({ where: { stableId } });
+      if (!item) throw new NotFoundException(`God configuration ${stableId} not found.`);
+      if (!item.editable || !policy.editable) throw new BadRequestException(`Configuration ${stableId} is metadata-only and cannot be changed yet.`);
+      if (item.approvalRequired || policy.approvalRequired) throw new BadRequestException(`Configuration ${stableId} requires independent approval; submit a version-bound proposal before changing it.`);
+      if (item.godOnly === false) throw new BadRequestException('God-only registry items cannot be delegated by this endpoint.');
 
-    const currentValue = value as Prisma.InputJsonValue;
-    if (item.snapshotBeforeChange) {
-      await this.prisma.godConfigurationSnapshot.create({
+      const currentValue = value as Prisma.InputJsonValue;
+      if (item.snapshotBeforeChange && policy.snapshotBeforeChange) {
+        await tx.godConfigurationSnapshot.create({
+          data: {
+            stableId: item.stableId,
+            configurationId: item.id,
+            version: item.version,
+            value: item.currentValue as Prisma.InputJsonValue,
+            actorId,
+            reason: normalizedReason,
+          },
+        });
+      }
+      const updated = await tx.godConfiguration.update({
+        where: { stableId },
         data: {
-          stableId: item.stableId,
-          configurationId: item.id,
-          version: item.version,
-          value: item.currentValue as Prisma.InputJsonValue,
-          actorId,
-          reason: reason?.trim() || 'PRE_CHANGE_SNAPSHOT',
+          currentValue,
+          version: { increment: 1 },
+          lastActorId: actorId,
+          lastChangedAt: new Date(),
         },
       });
+      await this.audit.createInTransaction(tx, {
+        actorId,
+        action: 'GOD_CONFIGURATION_UPDATED',
+        resourceType: 'GOD_CONFIGURATION',
+        resourceId: updated.id,
+        description: `God configuration ${stableId} updated.`,
+        metadata: {
+          stableId,
+          version: updated.version,
+          snapshotRequired: item.snapshotBeforeChange,
+          healthCheckRequired: true,
+          reason: normalizedReason,
+        },
+      });
+      return updated;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  async requestApproval(
+    stableId: string,
+    action: 'UPDATE' | 'ROLLBACK',
+    actorId: string,
+    reason: string,
+    value?: unknown,
+    targetSnapshotVersion?: number,
+  ) {
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful approval request reason (8-500 characters) is required.');
     }
-    const updated = await this.prisma.godConfiguration.update({
-      where: { stableId },
-      data: {
-        currentValue,
-        version: { increment: 1 },
-        lastActorId: actorId,
-        lastChangedAt: new Date(),
-      },
-    });
+    if (action !== 'UPDATE' && action !== 'ROLLBACK') {
+      throw new BadRequestException('Unsupported configuration approval action.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.godConfiguration.findUnique({ where: { stableId } });
+      if (!item) throw new NotFoundException('God configuration ' + stableId + ' not found.');
+      const policy = this.getMutationPolicy(stableId);
+      if (!policy.approvalRequired || !item.editable || !item.approvalRequired) {
+        throw new BadRequestException('This configuration is not enabled for approval-based changes.');
+      }
+      if (item.lifecycle !== 'ACTIVE') throw new BadRequestException('Inactive configuration cannot be changed.');
+      let proposedValue = value as Prisma.InputJsonValue;
+      if (action === 'ROLLBACK') {
+        if (!Number.isInteger(targetSnapshotVersion) || Number(targetSnapshotVersion) < 1) {
+          throw new BadRequestException('A valid target snapshot version is required.');
+        }
+        const snapshot = await tx.godConfigurationSnapshot.findFirst({
+          where: { configurationId: item.id, version: targetSnapshotVersion },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (!snapshot) throw new NotFoundException('Snapshot ' + stableId + '@' + targetSnapshotVersion + ' not found.');
+        proposedValue = snapshot.value as Prisma.InputJsonValue;
+      } else if (value === undefined) {
+        throw new BadRequestException('A proposed configuration value is required.');
+      }
+      this.validatePolicyValue(policy, proposedValue);
+      const pending = await tx.godConfigurationApproval.findFirst({
+        where: { configurationId: item.id, status: 'PENDING' },
+        select: { id: true },
+      });
+      if (pending) throw new BadRequestException('A pending approval already exists for this configuration.');
+      const request = await tx.godConfigurationApproval.create({
+        data: {
+          configurationId: item.id, stableId, action, requestedVersion: item.version,
+          proposedValue, targetSnapshotVersion: action === 'ROLLBACK' ? targetSnapshotVersion : null,
+          reason: normalizedReason, requestedById: actorId,
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        },
+      });
+      await this.audit.createInTransaction(tx, {
+        actorId, action: 'GOD_CONFIGURATION_APPROVAL_REQUESTED',
+        resourceType: 'GOD_CONFIGURATION_APPROVAL', resourceId: request.id,
+        description: 'Independent approval requested for ' + stableId + '.',
+        metadata: { stableId, action, requestedVersion: item.version, targetSnapshotVersion: request.targetSnapshotVersion, reason: normalizedReason },
+      });
+      return request;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
 
-    await this.audit.create({
-      actorId,
-      action: 'GOD_CONFIGURATION_UPDATED',
-      resourceType: 'GOD_CONFIGURATION',
-      resourceId: updated.id,
-      description: `God configuration ${stableId} updated.`,
-      metadata: {
-        stableId,
-        version: updated.version,
-        snapshotRequired: item.snapshotBeforeChange,
-        healthCheckRequired: true,
-        reason: reason?.trim() || null,
+  async listPendingApprovals() {
+    return this.prisma.godConfigurationApproval.findMany({
+      where: { status: 'PENDING' },
+      include: {
+        configuration: { select: { stableId: true, name: true, category: true, riskLevel: true, version: true } },
+        requestedBy: { select: { id: true, name: true, email: true, role: true, authorityTier: true } },
       },
+      orderBy: { requestedAt: 'asc' },
     });
+  }
 
-    return updated;
+  async decideApproval(
+    approvalId: string,
+    approverId: string,
+    decision: 'APPROVE' | 'REJECT',
+    decisionReason: string,
+  ) {
+    const normalizedReason = decisionReason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful independent approval decision reason (8-500 characters) is required.');
+    }
+    if (decision !== 'APPROVE' && decision !== 'REJECT') {
+      throw new BadRequestException('Decision must be APPROVE or REJECT.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const approval = await tx.godConfigurationApproval.findUnique({
+        where: { id: approvalId }, include: { configuration: true },
+      });
+      if (!approval || approval.status !== 'PENDING') {
+        throw new NotFoundException('Pending configuration approval was not found.');
+      }
+      if (approval.requestedById === approverId) {
+        throw new BadRequestException('The requester cannot approve or reject their own change.');
+      }
+      const requester = await tx.user.findUnique({
+        where: { id: approval.requestedById }, select: { role: true, authorityTier: true, status: true },
+      });
+      if (!requester || requester.status !== 'ACTIVE' || requester.role !== 'SUPER_ADMIN' || requester.authorityTier !== 'SYSTEM_GOD') {
+        throw new BadRequestException('The requesting account no longer holds active SYSTEM_GOD authority.');
+      }
+      const approver = await tx.user.findUnique({
+        where: { id: approverId }, select: { role: true, authorityTier: true, status: true },
+      });
+      if (!approver || approver.status !== 'ACTIVE' || approver.role !== 'SUPER_ADMIN' || approver.authorityTier !== 'ADMINISTRATIVE') {
+        throw new BadRequestException('An independent active administrative Super Admin is required.');
+      }
+      if (approval.expiresAt && approval.expiresAt <= new Date()) {
+        const expired = await tx.godConfigurationApproval.update({
+          where: { id: approval.id },
+          data: { status: 'EXPIRED', decidedById: approverId, decidedAt: new Date(), decisionReason: normalizedReason },
+        });
+        await this.audit.createInTransaction(tx, {
+          actorId: approverId, action: 'GOD_CONFIGURATION_APPROVAL_EXPIRED',
+          resourceType: 'GOD_CONFIGURATION_APPROVAL', resourceId: approval.id,
+          description: 'Expired configuration approval request closed.',
+          metadata: { stableId: approval.stableId, requesterId: approval.requestedById },
+        });
+        return expired;
+      }
+      if (decision === 'REJECT') {
+        const rejected = await tx.godConfigurationApproval.update({
+          where: { id: approval.id },
+          data: { status: 'REJECTED', decidedById: approverId, decidedAt: new Date(), decisionReason: normalizedReason },
+        });
+        await this.audit.createInTransaction(tx, {
+          actorId: approverId, action: 'GOD_CONFIGURATION_APPROVAL_REJECTED',
+          resourceType: 'GOD_CONFIGURATION_APPROVAL', resourceId: approval.id,
+          description: 'Independent approval rejected for ' + approval.stableId + '.',
+          metadata: { requesterId: approval.requestedById, reason: normalizedReason },
+        });
+        return rejected;
+      }
+      const item = approval.configuration;
+      if (approval.stableId !== item.stableId) {
+        throw new BadRequestException('Approval stable ID does not match its configuration record.');
+      }
+      const policy = this.getMutationPolicy(item.stableId);
+      if (!policy.approvalRequired || !item.editable || !item.approvalRequired) {
+        throw new BadRequestException('This configuration is no longer enabled for approval-based changes.');
+      }
+      if (item.version !== approval.requestedVersion || item.lifecycle !== 'ACTIVE') {
+        throw new BadRequestException('Configuration changed after this request. Submit a new approval against the current version.');
+      }
+      this.validatePolicyValue(policy, approval.proposedValue);
+      if (item.snapshotBeforeChange && policy.snapshotBeforeChange) {
+        await tx.godConfigurationSnapshot.create({
+          data: {
+            stableId: item.stableId, configurationId: item.id, version: item.version,
+            value: item.currentValue as Prisma.InputJsonValue, actorId: approverId,
+            reason: 'PRE_APPROVED_' + approval.action + ': ' + normalizedReason,
+          },
+        });
+      }
+      const updated = await tx.godConfiguration.update({
+        where: { id: item.id },
+        data: {
+          currentValue: approval.proposedValue as Prisma.InputJsonValue,
+          version: { increment: 1 }, lastActorId: approverId, lastChangedAt: new Date(),
+        },
+      });
+      const decided = await tx.godConfigurationApproval.update({
+        where: { id: approval.id },
+        data: {
+          status: 'APPROVED', decidedById: approverId, decidedAt: new Date(),
+          decisionReason: normalizedReason, appliedAt: new Date(), resultVersion: updated.version,
+        },
+      });
+      await this.audit.createInTransaction(tx, {
+        actorId: approverId, action: 'GOD_CONFIGURATION_APPROVAL_APPLIED',
+        resourceType: 'GOD_CONFIGURATION', resourceId: item.id,
+        description: 'Independently approved ' + approval.action.toLowerCase() + ' applied to ' + item.stableId + '.',
+        metadata: {
+          approvalId: approval.id, requesterId: approval.requestedById,
+          requestedVersion: approval.requestedVersion, appliedVersion: updated.version,
+          targetSnapshotVersion: approval.targetSnapshotVersion, requestReason: approval.reason,
+          decisionReason: normalizedReason,
+        },
+      });
+      return { approval: decided, configuration: updated };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async getValidationPolicy() {
@@ -147,7 +408,11 @@ export class GodConfigurationService {
     return setting?.value ?? { defaults: { emailDuplicate: 'BLOCK', mobileDuplicate: 'TRANSFER_REQUIRED', combinationDuplicate: 'BLOCK', fields: {} }, modules: {}, resources: {} };
   }
 
-  async updateValidationPolicy(value: unknown, actorId: string) {
+  async updateValidationPolicy(value: unknown, actorId: string, reason: string) {
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful validation-policy change reason (8-500 characters) is required.');
+    }
     const object = value as {
       defaults?: Record<string, unknown>;
       modules?: Record<string, unknown>;
@@ -187,11 +452,23 @@ export class GodConfigurationService {
       if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new BadRequestException('Resource validation policies must be objects.');
       validateFieldPolicies('Resource ' + resourceKey, (rules as { fields?: Record<string, unknown> }).fields);
     }
-    const existing = await this.prisma.systemSetting.findUnique({ where: { key: 'validation.policy' } });
-    const data = { value: value as Prisma.InputJsonValue, category: 'validation', label: 'Site-wide and module-specific validation policy', editable: true, updatedById: actorId };
-    if (existing) await this.prisma.systemSetting.update({ where: { key: 'validation.policy' }, data });
-    else await this.prisma.systemSetting.create({ data: { id: 'validation-policy', key: 'validation.policy', ...data } });
-    await this.audit.create({ actorId, action: 'VALIDATION_POLICY_UPDATED', resourceType: 'SYSTEM_SETTING', resourceId: existing?.id ?? 'validation-policy', description: 'Protected system validation policy updated.', metadata: { policy: value as Prisma.InputJsonValue } });
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.systemSetting.findUnique({ where: { key: 'validation.policy' } });
+      const data = { value: value as Prisma.InputJsonValue, category: 'validation', label: 'Site-wide and module-specific validation policy', editable: true, updatedById: actorId };
+      if (existing) {
+        await tx.systemSetting.update({ where: { key: 'validation.policy' }, data });
+      } else {
+        await tx.systemSetting.create({ data: { id: 'validation-policy', key: 'validation.policy', ...data } });
+      }
+      await this.audit.createInTransaction(tx, {
+        actorId,
+        action: 'VALIDATION_POLICY_UPDATED',
+        resourceType: 'SYSTEM_SETTING',
+        resourceId: existing?.id ?? 'validation-policy',
+        description: 'God Mode validation policy updated.',
+        metadata: { reason: normalizedReason, policy: value as Prisma.InputJsonValue },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     await this.registry.refreshValidationPolicy();
     return this.getValidationPolicy();
   }
@@ -202,21 +479,63 @@ export class GodConfigurationService {
     return this.prisma.godConfigurationSnapshot.findMany({ where: { configurationId: item.id }, orderBy: { version: 'desc' } });
   }
 
-  async rollback(stableId: string, version: number, actorId: string) {
-    const item = await this.prisma.godConfiguration.findUnique({ where: { stableId } });
-    if (!item) throw new NotFoundException(`God configuration ${stableId} not found.`);
-    if (!item.editable) throw new BadRequestException(`Configuration ${stableId} is metadata-only and cannot be rolled back.`);
-    const snapshot = await this.prisma.godConfigurationSnapshot.findFirst({ where: { configurationId: item.id, version }, orderBy: { createdAt: 'desc' } });
-    if (!snapshot) throw new NotFoundException(`Snapshot ${stableId}@${version} not found.`);
+  async rollback(stableId: string, version: number, actorId: string, reason: string) {
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful God configuration rollback reason (8-500 characters) is required.');
+    }
+    const policy = this.getMutationPolicy(stableId);
+    if (policy.approvalRequired) {
+      throw new BadRequestException(`Configuration ${stableId} requires independent approval; submit a version-bound rollback request before restoring it.`);
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.godConfiguration.findUnique({ where: { stableId } });
+      if (!item) throw new NotFoundException(`God configuration ${stableId} not found.`);
+      if (!item.editable || !policy.editable) throw new BadRequestException(`Configuration ${stableId} is metadata-only and cannot be rolled back.`);
+      if (item.approvalRequired || policy.approvalRequired) throw new BadRequestException(`Configuration ${stableId} requires independent approval; submit a version-bound rollback request before restoring it.`);
+      const snapshot = await tx.godConfigurationSnapshot.findFirst({
+        where: { configurationId: item.id, version },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!snapshot) throw new NotFoundException(`Snapshot ${stableId}@${version} not found.`);
+      this.validatePolicyValue(policy, snapshot.value);
 
-    await this.prisma.godConfigurationSnapshot.create({
-      data: { stableId, configurationId: item.id, version: item.version, value: item.currentValue as Prisma.InputJsonValue, actorId, reason: `PRE_ROLLBACK_FROM_${item.version}` },
-    });
-    const updated = await this.prisma.godConfiguration.update({
-      where: { stableId },
-      data: { currentValue: snapshot.value as Prisma.InputJsonValue, version: { increment: 1 }, lastActorId: actorId, lastChangedAt: new Date() },
-    });
-    await this.audit.create({ actorId, action: 'GOD_CONFIGURATION_ROLLBACK', resourceType: 'GOD_CONFIGURATION', resourceId: item.id, description: `God configuration ${stableId} rolled back to version ${version}.`, metadata: { stableId, fromVersion: item.version, targetVersion: version, newVersion: updated.version } });
-    return updated;
+      if (item.snapshotBeforeChange && policy.snapshotBeforeChange) {
+        await tx.godConfigurationSnapshot.create({
+          data: {
+            stableId,
+          configurationId: item.id,
+          version: item.version,
+          value: item.currentValue as Prisma.InputJsonValue,
+          actorId,
+            reason: `PRE_ROLLBACK_FROM_${item.version}: ${normalizedReason}`,
+          },
+        });
+      }
+      const updated = await tx.godConfiguration.update({
+        where: { stableId },
+        data: {
+          currentValue: snapshot.value as Prisma.InputJsonValue,
+          version: { increment: 1 },
+          lastActorId: actorId,
+          lastChangedAt: new Date(),
+        },
+      });
+      await this.audit.createInTransaction(tx, {
+        actorId,
+        action: 'GOD_CONFIGURATION_ROLLBACK',
+        resourceType: 'GOD_CONFIGURATION',
+        resourceId: item.id,
+        description: `God configuration ${stableId} rolled back to version ${version}.`,
+        metadata: {
+          stableId,
+          fromVersion: item.version,
+          targetVersion: version,
+          newVersion: updated.version,
+          reason: normalizedReason,
+        },
+      });
+      return updated;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 }

@@ -1,5 +1,6 @@
 import { AuthorizationAction, AuthorizationScope } from '../../../authorization/authorization.types';
 import { ResourceDefinition } from '../../resource-definition.interface';
+import { marketplaceParticipantCapability } from '../marketplace-role-grants';
 
 export const marketplaceOrderResource: ResourceDefinition = {
   name: 'marketplaceOrder',
@@ -25,10 +26,9 @@ export const marketplaceOrderResource: ResourceDefinition = {
   searchableFields: ['status', 'listingId'],
   sortableFields: ['createdAt', 'updatedAt', 'status'],
   defaultSort: 'createdAt:desc',
-  capabilities: [AuthorizationAction.READ, AuthorizationAction.CREATE, AuthorizationAction.UPDATE].map((action) => ({
-    action,
-    scopes: [AuthorizationScope.OWN, AuthorizationScope.GLOBAL],
-  })),
+  capabilities: [AuthorizationAction.READ, AuthorizationAction.CREATE, AuthorizationAction.UPDATE].map((action) =>
+    marketplaceParticipantCapability(action, [AuthorizationScope.OWN, AuthorizationScope.GLOBAL]),
+  ),
   permissions: ['READ', 'CREATE', 'UPDATE'],
   scopes: ['OWN', 'GLOBAL'],
   features: ['buyer-seller-lifecycle', 'audit-history'],

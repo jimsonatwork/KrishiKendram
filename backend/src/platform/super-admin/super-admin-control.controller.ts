@@ -1,13 +1,16 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { AuthorityTier, Prisma, UserRole } from '@prisma/client';
 
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { PermissionService } from '../authorization/permission.service';
+import { AuthorizationService } from '../authorization/authorization.service';
+import { AuthorizationAction } from '../authorization/authorization.types';
 import { RegistryService } from '../registry/registry.service';
 import { ModuleLifecycleService } from '../registry/module-lifecycle.service';
 import { CredentialArtifactService } from '../../credential-artifact.service';
+import { GodConfigurationService } from '../god-mode/god-configuration.service';
 
 type SuperAdminRequest = {
   user?: { userId?: string; role?: UserRole };
@@ -25,12 +28,143 @@ export class SuperAdminControlController {
     private readonly permissions: PermissionService,
     private readonly audit: AuditService,
     private readonly credentialArtifacts: CredentialArtifactService,
+    private readonly authorization: AuthorizationService,
+    private readonly godConfiguration: GodConfigurationService,
   ) {}
 
   private assertSuperAdmin(request: SuperAdminRequest): void {
     if (request.user?.role !== UserRole.SUPER_ADMIN) {
       throw new UnauthorizedException('Super Admin access required.');
     }
+  }
+
+  private async assertCanManageModuleLifecycle(
+    request: SuperAdminRequest,
+    action: AuthorizationAction = AuthorizationAction.READ,
+  ) {
+    const actorId = request.user?.userId;
+    if (!actorId) throw new ForbiddenException('An authenticated platform administrator is required.');
+    const actor = await this.prisma.user.findUnique({
+      where: { id: actorId },
+      select: { role: true, authorityTier: true, status: true },
+    });
+    if (
+      !actor ||
+      actor.status !== 'ACTIVE' ||
+      (actor.role !== UserRole.ADMIN &&
+        actor.role !== UserRole.SUPER_ADMIN &&
+        actor.authorityTier !== AuthorityTier.SYSTEM_GOD)
+    ) {
+      throw new ForbiddenException('Admin, Super Admin, or God Mode authority is required.');
+    }
+    await this.authorization.assertCan({
+      user: { userId: actorId, role: actor.role },
+      module: 'platform',
+      resource: 'moduleLifecycle',
+      action,
+      ownerId: actorId,
+    });
+    return actor;
+  }
+
+  @Get('modules')
+  async modules(@Req() request: SuperAdminRequest) {
+    await this.assertCanManageModuleLifecycle(request);
+    const modules = this.registry.getAllModules();
+    return {
+      modules,
+      statuses: modules.map((module) => this.lifecycle.getStatus(module.id)).filter(Boolean),
+      resources: this.registry.getAll(),
+    };
+  }
+
+  @Get('modules/:moduleId/lifecycle/history')
+  async moduleLifecycleHistory(
+    @Param('moduleId') moduleId: string,
+    @Req() request: SuperAdminRequest,
+  ) {
+    await this.assertCanManageModuleLifecycle(request);
+    return this.lifecycle.getHistory(moduleId);
+  }
+
+  @Post('modules/:moduleId/lifecycle/rollback/:version')
+  async rollbackModuleLifecycle(
+    @Param('moduleId') moduleId: string,
+    @Param('version') version: string,
+    @Body() body: { reason?: string },
+    @Req() request: SuperAdminRequest,
+  ) {
+    const actor = await this.assertCanManageModuleLifecycle(request, AuthorizationAction.UPDATE);
+    const targetVersion = Number(version);
+    const history = await this.lifecycle.getHistory(moduleId, 100);
+    const target = history.find((event) =>
+      Number((event.metadata as Record<string, unknown> | null)?.version) === targetVersion,
+    );
+    if (!target) throw new ForbiddenException('The requested lifecycle version is unavailable.');
+    const previousState = (target.metadata as Record<string, unknown>).from;
+    if (actor.role === UserRole.ADMIN && previousState === 'DEPRECATED') {
+      throw new ForbiddenException('Only Super Admin or God Mode may restore a deprecated module state.');
+    }
+    return this.lifecycle.rollbackLifecycle(
+      moduleId,
+      targetVersion,
+      request.user!.userId!,
+      body?.reason ?? '',
+      {
+        ipAddress: request.ip,
+        userAgent: typeof request.headers?.['user-agent'] === 'string'
+          ? request.headers['user-agent']
+          : null,
+      },
+    );
+  }
+
+  @Patch('modules/:moduleId/lifecycle')
+  async updateModuleLifecycle(
+    @Param('moduleId') moduleId: string,
+    @Body() body: { lifecycle?: 'ACTIVE' | 'DISABLED' | 'DEPRECATED'; reason?: string },
+    @Req() request: SuperAdminRequest,
+  ) {
+    const actor = await this.assertCanManageModuleLifecycle(request, AuthorizationAction.UPDATE);
+    if (!body?.lifecycle) throw new ForbiddenException('Lifecycle state is required.');
+    if (actor.role === UserRole.ADMIN && body.lifecycle === 'DEPRECATED') {
+      throw new ForbiddenException('Only Super Admin or God Mode may deprecate a module.');
+    }
+    return this.lifecycle.updateLifecycle(
+      moduleId,
+      body.lifecycle,
+      request.user!.userId!,
+      body.reason ?? '',
+      {
+        ipAddress: request.ip,
+        userAgent: typeof request.headers?.['user-agent'] === 'string'
+          ? request.headers['user-agent']
+          : null,
+      },
+    );
+  }
+
+  @Get('governance-approvals')
+  async governanceApprovals(@Req() request: SuperAdminRequest) {
+    this.assertSuperAdmin(request);
+    return this.godConfiguration.listPendingApprovals();
+  }
+
+  @Post('governance-approvals/:approvalId/decision')
+  async decideGovernanceApproval(
+    @Param('approvalId') approvalId: string,
+    @Body() body: { decision?: 'APPROVE' | 'REJECT'; reason?: string },
+    @Req() request: SuperAdminRequest,
+  ) {
+    this.assertSuperAdmin(request);
+    const actorId = request.user?.userId;
+    if (!actorId) throw new ForbiddenException('Authenticated Super Admin identity required.');
+    return this.godConfiguration.decideApproval(
+      approvalId,
+      actorId,
+      body?.decision ?? 'REJECT',
+      body?.reason ?? '',
+    );
   }
 
   @Get('overview')
@@ -117,64 +251,134 @@ export class SuperAdminControlController {
     }));
   }
 
+  private isDeclaredRolePermission(permission: {
+    module: string; resource: string | null; action: string; scope: string;
+  }): boolean {
+    if (permission.resource === null) return Boolean(this.registry.getModule(permission.module));
+    const resource = this.registry.get(permission.resource);
+    return Boolean(resource && resource.module === permission.module &&
+      (resource.capabilities ?? []).some((capability) =>
+        capability.action === permission.action && capability.scopes.includes(permission.scope as never),
+      ));
+  }
+
   @Get('roles/:role/permissions')
   async rolePermissions(@Param('role') roleName: string, @Req() request: SuperAdminRequest) {
     this.assertSuperAdmin(request);
     const role = this.parseRole(roleName);
-    return this.prisma.permission.findMany({
+    const permissions = await this.prisma.permission.findMany({
       orderBy: [{ module: 'asc' }, { resource: 'asc' }, { action: 'asc' }, { scope: 'asc' }],
       select: {
-        id: true,
-        module: true,
-        section: true,
-        resource: true,
-        action: true,
-        scope: true,
+        id: true, module: true, section: true, resource: true, action: true, scope: true,
         inherited: true,
         rolePermissions: { where: { role }, select: { role: true } },
       },
     });
+    return permissions.map((permission) => ({
+      ...permission,
+      registryDeclared: this.isDeclaredRolePermission(permission),
+    }));
   }
 
   @Patch('roles/:role/permissions')
   async setRolePermissions(
     @Param('role') roleName: string,
-    @Body() body: { permissionIds?: string[] },
+    @Body() body: { permissionIds?: string[]; reason?: string },
     @Req() request: SuperAdminRequest,
   ) {
     this.assertSuperAdmin(request);
     const role = this.parseRole(roleName);
-    const permissionIds = [...new Set(Array.isArray(body.permissionIds) ? body.permissionIds.filter(Boolean) : [])];
+    if (role === UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Changing Super Admin authority is a God Mode root-only action.');
+    }
+    const actorId = request.user?.userId;
+    if (!actorId) throw new ForbiddenException('An authenticated Super Admin is required.');
+    if (!Array.isArray(body?.permissionIds)) {
+      throw new BadRequestException('A complete permission ID list is required.');
+    }
+    const reason = body.reason?.trim();
+    if (!reason || reason.length < 8 || reason.length > 500) {
+      throw new BadRequestException('A meaningful permission-change reason (8-500 characters) is required.');
+    }
+    const permissionIds = [...new Set(body.permissionIds.filter((id): id is string =>
+      typeof id === 'string' && Boolean(id.trim()),
+    ).map((id) => id.trim()))];
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.permission.findMany({
-        where: { id: { in: permissionIds } },
-        select: { id: true },
+    return this.prisma.$transaction(async (tx) => {
+      const requested = permissionIds.length
+        ? await tx.permission.findMany({
+            where: { id: { in: permissionIds } },
+            select: { id: true, module: true, resource: true, action: true, scope: true },
+          })
+        : [];
+      const currentGrants = await tx.rolePermission.findMany({
+        where: { role },
+        select: {
+          permissionId: true,
+          permission: { select: { module: true, resource: true, action: true, scope: true } },
+        },
       });
-      const allowed = new Set(existing.map((item) => item.id));
-      const validIds = permissionIds.filter((id) => allowed.has(id));
+      const requestedById = new Map(requested.map((permission) => [permission.id, permission]));
+      const currentById = new Map(currentGrants.map((grant) => [grant.permissionId, grant]));
+      const unknownIds = permissionIds.filter((id) => !requestedById.has(id));
+      if (unknownIds.length) {
+        throw new BadRequestException('Unknown permission IDs: ' + unknownIds.join(', ') + '.');
+      }
+      const invalidNewGrants = requested.filter((permission) =>
+        !this.isDeclaredRolePermission(permission) && !currentById.has(permission.id),
+      );
+      if (invalidNewGrants.length) {
+        throw new ForbiddenException('Stale or undeclared permissions cannot be newly assigned. Existing legacy grants are preserved for review.');
+      }
 
-      await tx.rolePermission.deleteMany({ where: { role } });
-      if (validIds.length) {
+      const requestedDeclaredIds = requested
+        .filter((permission) => this.isDeclaredRolePermission(permission))
+        .map((permission) => permission.id);
+      const currentDeclaredIds = currentGrants
+        .filter((grant) => this.isDeclaredRolePermission(grant.permission))
+        .map((grant) => grant.permissionId);
+      const stalePreservedIds = currentGrants
+        .filter((grant) => !this.isDeclaredRolePermission(grant.permission))
+        .map((grant) => grant.permissionId);
+      const removeIds = currentDeclaredIds.filter((id) => !requestedDeclaredIds.includes(id));
+      const addIds = requestedDeclaredIds.filter((id) => !currentById.has(id));
+
+      if (removeIds.length) {
+        await tx.rolePermission.deleteMany({ where: { role, permissionId: { in: removeIds } } });
+      }
+      if (addIds.length) {
         await tx.rolePermission.createMany({
-          data: validIds.map((permissionId) => ({ role, permissionId })),
+          data: addIds.map((permissionId) => ({ role, permissionId })),
           skipDuplicates: true,
         });
       }
-      return { role, permissionIds: validIds };
-    });
-
-    await this.audit.create({
-      actorId: request.user?.userId ?? null,
-      action: 'UPDATE_ROLE_PERMISSIONS',
-      resourceType: 'RolePermission',
-      resourceId: role,
-      description: `Updated permissions for role ${role}.`,
-      metadata: { role, permissionCount: result.permissionIds.length },
-      ipAddress: request.ip ?? null,
-      userAgent: typeof request.headers?.['user-agent'] === 'string' ? request.headers['user-agent'] : null,
-    });
-    return result;
+      const finalPermissionIds = [...new Set([...requestedDeclaredIds, ...stalePreservedIds])];
+      await this.audit.createInTransaction(tx, {
+        actorId,
+        action: 'UPDATE_ROLE_PERMISSIONS',
+        resourceType: 'RolePermission',
+        resourceId: role,
+        description: 'Updated declared permissions for role ' + role + '.',
+        metadata: {
+          role, reason,
+          beforePermissionIds: currentGrants.map((grant) => grant.permissionId),
+          afterPermissionIds: finalPermissionIds,
+          addedPermissionIds: addIds,
+          removedPermissionIds: removeIds,
+          stalePreservedIds,
+          staleGrantsChanged: 0,
+        },
+        ipAddress: request.ip ?? null,
+        userAgent: typeof request.headers?.['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+      });
+      return {
+        role,
+        permissionIds: finalPermissionIds,
+        addedCount: addIds.length,
+        removedCount: removeIds.length,
+        stalePreservedIds,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   @Get('validations')

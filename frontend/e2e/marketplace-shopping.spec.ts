@@ -199,3 +199,46 @@ test('Shop supports dense large-catalog browsing with progressive scroll loading
   await expect(page.getByText(/50 shown.*50 matches/)).toBeVisible({ timeout: 15000 })
   await expect(page.getByRole('article')).toHaveCount(50)
 })
+
+test('Shop category, listing-type and price-sort filters change the visible catalogue', async ({ page }) => {
+  const payload = btoa(JSON.stringify({ userId: 'shopper-filter-check', role: 'FARMER' }))
+  await page.addInitScript((p) => { localStorage.setItem('accessToken', 'e30.' + p + '.sig') }, payload)
+  const now = new Date().toISOString()
+  const listings = [
+    { id: 'filter-seed', sellerId: 'seller-1', title: 'Paddy seed pack', description: 'Certified seed', category: 'INPUTS', offeringType: 'PRODUCT', quantity: 100, price: 80, currency: 'INR', status: 'PUBLISHED', publishedAt: now, createdAt: now, imageUrls: [], videoUrls: [], externalLinks: [], seller: { id: 'seller-1', name: 'Seed Seller', displayName: 'Seed Seller' } },
+    { id: 'filter-produce', sellerId: 'seller-2', title: 'Fresh paddy produce', description: 'Harvested paddy', category: 'PRODUCE', offeringType: 'PRODUCT', quantity: 200, price: 50, currency: 'INR', status: 'PUBLISHED', publishedAt: now, createdAt: now, imageUrls: [], videoUrls: [], externalLinks: [], seller: { id: 'seller-2', name: 'Produce Seller', displayName: 'Produce Seller' } },
+    { id: 'filter-rental', sellerId: 'seller-3', title: 'Tractor rental', description: 'Daily equipment rental', category: 'EQUIPMENT', offeringType: 'RENTAL', quantity: 5, price: 900, currency: 'INR', status: 'PUBLISHED', publishedAt: now, createdAt: now, imageUrls: [], videoUrls: [], externalLinks: [], seller: { id: 'seller-3', name: 'Equipment Seller', displayName: 'Equipment Seller' } },
+  ]
+  await page.route('**/api/v1/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.replace('/api/v1', '')
+    if (path === '/auth/me') return route.fulfill({ json: { id: 'shopper-filter-check', name: 'Shopper', role: 'FARMER', status: 'ACTIVE' } })
+    if (path === '/marketplace/listings' && req.method() === 'GET') return route.fulfill({ json: listings })
+    if (path === '/marketplace/categories') return route.fulfill({ json: ['INPUTS', 'PRODUCE', 'EQUIPMENT'] })
+    if (path === '/marketplace/features/public') return route.fulfill({ json: [{ key: 'marketplace.listings', enabled: true }, { key: 'marketplace.orders', enabled: true }] })
+    if (path === '/marketplace/views/last-hour') return route.fulfill({ json: { counts: {}, windowMinutes: 60 } })
+    if (path === '/marketplace/buyer-profile/mine') return route.fulfill({ json: { profile: null, crossModuleConsent: false } })
+    if (path === '/marketplace/favorites/mine') return route.fulfill({ json: [] })
+    return route.fulfill({ json: [] })
+  })
+
+  await page.goto('/app/shop')
+  await expect(page.getByRole('article')).toHaveCount(3)
+  await page.getByLabel('Shop category').selectOption('PRODUCE')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByText('Fresh paddy produce', { exact: true })).toBeVisible()
+  await expect(page.getByText('Paddy seed pack', { exact: true })).toHaveCount(0)
+
+  await page.getByLabel('Shop category').selectOption('ALL')
+  await page.getByLabel('Shop listing type').selectOption('RENTAL')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByText('Tractor rental', { exact: true })).toBeVisible()
+  await expect(page.getByText('Fresh paddy produce', { exact: true })).toHaveCount(0)
+
+  await page.getByLabel('Shop listing type').selectOption('ALL')
+  await page.getByLabel('Sort products').selectOption('price-low')
+  const titles = await page.getByRole('article').allTextContents()
+  expect(titles[0]).toContain('Fresh paddy produce')
+  expect(titles[1]).toContain('Paddy seed pack')
+  expect(titles[2]).toContain('Tractor rental')
+})

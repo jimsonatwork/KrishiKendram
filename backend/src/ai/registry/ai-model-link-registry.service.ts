@@ -25,6 +25,18 @@ export class AiModelLinkRegistryService {
     this.readDocument();
   }
 
+  snapshot(): ModelLinkDocument {
+    return JSON.parse(JSON.stringify(this.readDocument())) as ModelLinkDocument;
+  }
+
+  restoreSnapshot(snapshot: ModelLinkDocument, expectedVersion: number): void {
+    const current = this.readDocument();
+    if (current.version !== expectedVersion) {
+      throw new ConflictException('AI model-link registry changed concurrently; automatic rollback was refused to avoid overwriting a newer change.');
+    }
+    this.writeDocument(snapshot);
+  }
+
   getActiveModelId(): string { return this.readDocument().activeModelId; }
 
   async getStatus() {
@@ -72,6 +84,7 @@ export class AiModelLinkRegistryService {
 
   async activate(modelId: string) {
     const document = this.readDocument();
+    const expectedVersion = document.version;
     const model = document.models.find((item) => item.modelId === modelId);
     if (!model) throw new BadRequestException('Model is not in the centrally approved model catalogue.');
     if (!model.linked) throw new ConflictException('Link this model before activating it.');
@@ -82,6 +95,9 @@ export class AiModelLinkRegistryService {
       throw new ConflictException('Model is not installed locally. Install and evaluate it before activation. No cloud fallback was attempted.');
     }
     if (document.activeModelId !== modelId) {
+      if (this.readDocument().version !== expectedVersion) {
+        throw new ConflictException("AI model-link registry changed during runtime verification; retry against the latest version.");
+      }
       document.activeModelId = modelId;
       if (document.evaluationModelId === modelId) document.evaluationModelId = null;
       document.models.forEach((item) => { if (item.linked) item.role = item.modelId === modelId ? 'ACTIVE_BASELINE' : 'LINKED_CANDIDATE'; });
@@ -93,6 +109,7 @@ export class AiModelLinkRegistryService {
 
   async selectForEvaluation(modelId: string) {
     const document = this.readDocument();
+    const expectedVersion = document.version;
     const model = document.models.find((item) => item.modelId === modelId);
     if (!model) throw new BadRequestException('Model is not in the centrally approved model catalogue.');
     if (!model.linked) throw new ConflictException('Link this model before selecting it for evaluation.');
@@ -104,6 +121,9 @@ export class AiModelLinkRegistryService {
       throw new ConflictException('Model is not installed locally. No download or live-model change was attempted.');
     }
     if (document.evaluationModelId !== modelId) {
+      if (this.readDocument().version !== expectedVersion) {
+        throw new ConflictException("AI model-link registry changed during runtime verification; retry against the latest version.");
+      }
       document.evaluationModelId = modelId;
       document.version += 1;
       this.writeDocument(document);

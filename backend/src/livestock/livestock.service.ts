@@ -52,29 +52,37 @@ export class LivestockService {
     input: Partial<CreateLivestockDto | UpdateLivestockDto>,
     applyCreateDefaults = false,
   ) {
-    const fields = Object.fromEntries(
-      Object.entries(input).filter(([field]) => field !== 'farmId'),
-    ) as Record<string, unknown>;
-    if (typeof fields.acquiredAt === 'string') {
-      fields.acquiredAt = new Date(fields.acquiredAt);
+    const data: Record<string, unknown> = {};
+    for (const [field, value] of Object.entries(input)) {
+      if (value === undefined || field === 'farmId') continue;
+      const validationValue = field === 'acquiredAt' && typeof value === 'string'
+        ? new Date(value)
+        : value;
+      const result = this.registry.validateResourceField('livestock', field, validationValue);
+      if (!result.valid) {
+        throw new BadRequestException({
+          message: `Invalid livestock ${field}.`,
+          errors: result.errors,
+        });
+      }
+      data[field] = result.value;
     }
-    if (!applyCreateDefaults && Object.keys(fields).length === 0) {
-      throw new BadRequestException('At least one livestock field must be provided.');
-    }
+    // Defaults belong to creation only. A sparse PATCH must never reset an
+    // existing herd count or lifecycle status just because those fields were omitted.
     if (applyCreateDefaults) {
-      if (fields.count === undefined) fields.count = 1;
-      if (fields.status === undefined) fields.status = 'ACTIVE';
+      for (const [field, value] of [['count', 1], ['status', 'ACTIVE']] as const) {
+        if (data[field] !== undefined) continue;
+        const result = this.registry.validateResourceField('livestock', field, value);
+        if (!result.valid) {
+          throw new BadRequestException({
+            message: `Invalid livestock ${field} default.`,
+            errors: result.errors,
+          });
+        }
+        data[field] = result.value;
+      }
     }
-    const result = this.registry.validateResourceObject('livestock', fields, {
-      partial: !applyCreateDefaults,
-    });
-    if (!result.valid) {
-      throw new BadRequestException({
-        message: 'Invalid livestock fields.',
-        errors: result.errors,
-      });
-    }
-    return result.value;
+    return data;
   }
 
   private async assert(
@@ -122,7 +130,6 @@ export class LivestockService {
         data: {
           farmId: farm.id,
           ...(data as any),
-          acquiredAt: dto.acquiredAt ? new Date(dto.acquiredAt) : undefined,
         },
       });
       await this.relationships.createOwnerRelationship(
@@ -184,8 +191,19 @@ export class LivestockService {
       action: AuthorizationAction.READ,
       ownerId: userId,
     });
+    const historicalOwnership = await this.prisma.resourceRelationship.findMany({
+      where: { resourceType: 'livestock', relationshipType: 'OWNER', userId },
+      select: { resourceId: true },
+    });
+    const historicalIds = [...new Set(historicalOwnership.map((item: { resourceId: string }) => item.resourceId))];
     const archived = await this.prisma.livestock.findMany({
-      where: { deletedAt: { not: null } },
+      where: {
+        deletedAt: { not: null },
+        OR: [
+          { farm: { ownerId: userId } },
+          { id: { in: historicalIds } },
+        ],
+      },
       include: { farm: true },
       orderBy: { deletedAt: 'desc' },
     });
@@ -222,19 +240,17 @@ export class LivestockService {
     const item = await this.context(id);
     await this.assert(userId, role, AuthorizationAction.UPDATE, item);
 
+    if ((dto as UpdateLivestockDto & { farmId?: string }).farmId !== undefined) {
+      throw new BadRequestException('Livestock cannot be moved to another farm through update.');
+    }
+
     const data = this.validate(dto, false);
     delete data.farmId;
-    delete data.acquiredAt;
     const performUpdate = async (tx: Prisma.TransactionClient) => {
       await assertFarmActive(tx, item.farmId);
       const updated = await tx.livestock.update({
         where: { id },
-        data: {
-          ...(data as any),
-          ...(dto.acquiredAt !== undefined
-            ? { acquiredAt: new Date(dto.acquiredAt) }
-            : {}),
-        },
+        data: data as any,
       });
       await this.audit.createInTransaction(tx, {
         actorId: userId,

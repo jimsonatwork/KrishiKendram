@@ -126,6 +126,14 @@ export class FieldValidationService {
         );
         break;
 
+      case 'array':
+        this.validateArray(
+          normalizedValue,
+          rules,
+          errors,
+        );
+        break;
+
       default:
         break;
     }
@@ -328,6 +336,44 @@ export class FieldValidationService {
         'Field must be a valid datetime.',
       );
     }
+  }
+
+  private validateArray(
+    value: unknown,
+    rules: FieldDefinition['validation'],
+    errors: string[],
+  ): void {
+    if (!Array.isArray(value)) {
+      errors.push('Field must be an array.');
+      return;
+    }
+    if (rules?.minItems !== undefined && value.length < rules.minItems) {
+      errors.push('Array must contain at least ' + rules.minItems + ' item(s).');
+    }
+    if (rules?.maxItems !== undefined && value.length > rules.maxItems) {
+      errors.push('Array must contain no more than ' + rules.maxItems + ' item(s).');
+    }
+    value.forEach((item, index) => {
+      const prefix = 'Array item ' + (index + 1) + ': ';
+      switch (rules?.itemType) {
+        case 'string':
+          if (typeof item !== 'string') errors.push(prefix + 'must be text.');
+          else if (rules.itemMaxLength !== undefined && item.length > rules.itemMaxLength) errors.push(prefix + 'must be at most ' + rules.itemMaxLength + ' characters.');
+          break;
+        case 'number':
+          if (typeof item !== 'number' || !Number.isFinite(item)) errors.push(prefix + 'must be a finite number.');
+          break;
+        case 'boolean':
+          if (typeof item !== 'boolean') errors.push(prefix + 'must be true or false.');
+          break;
+        case 'enum':
+          if (typeof item !== 'string' || !rules.itemEnumValues?.includes(item)) errors.push(prefix + 'contains an unsupported value.');
+          break;
+        default:
+          errors.push('Array field has no registered item type.');
+          break;
+      }
+    });
   }
 
   private validateObject(

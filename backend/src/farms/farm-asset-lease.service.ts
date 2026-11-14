@@ -51,10 +51,12 @@ export class FarmAssetLeaseService {
 
     const effectiveAt = dto.effectiveAt ? new Date(dto.effectiveAt) : new Date();
     const validUntil = dto.validUntil ? new Date(dto.validUntil) : undefined;
+    if (Number.isNaN(effectiveAt.getTime()) || effectiveAt < asset.createdAt) {
+      throw new BadRequestException('Lease effectiveAt is invalid.');
+    }
     if (!validUntil || Number.isNaN(validUntil.getTime()) || validUntil <= effectiveAt) {
       throw new BadRequestException('Lease validUntil must be after effectiveAt.');
     }
-    if (effectiveAt < asset.createdAt) throw new BadRequestException('Lease effectiveAt is invalid.');
 
     const evidenceType = Boolean(dto.evidenceReferenceType);
     const evidenceValue = Boolean(dto.evidenceReferenceValue);

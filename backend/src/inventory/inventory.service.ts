@@ -20,6 +20,12 @@ export class InventoryService {
     return result.value;
   }
 
+  private validateTransaction(field: string, value: unknown) {
+    const result = this.registry.validateResourceField('inventoryTransaction', field, value);
+    if (!result.valid) throw new BadRequestException({ message: 'Invalid inventory transaction ' + field + '.', errors: result.errors });
+    return result.value;
+  }
+
   private async itemContext(id: string) {
     const item = await this.prisma.inventoryItem.findFirst({ where: { id, deletedAt: null }, select: { id: true, farmId: true, farm: { select: { id: true, ownerId: true } } } });
     if (!item) throw new NotFoundException('Inventory item not found.');
@@ -64,7 +70,12 @@ export class InventoryService {
     const notes = dto.notes === undefined ? undefined : this.validate('notes', dto.notes) as string;
     return this.prisma.$transaction(async (tx) => {
       const item = await tx.inventoryItem.create({ data: { farmId: farm.id, name, category, unit, quantityOnHand: initialQuantity, reorderLevel, supplier, notes } });
-      if (initialQuantity > 0) await tx.inventoryTransaction.create({ data: { inventoryItemId: item.id, actorId: userId, type: InventoryTransactionType.STOCK_IN, quantity: initialQuantity, quantityBefore: 0, quantityAfter: initialQuantity, notes: 'Opening stock' } });
+      if (initialQuantity > 0) {
+        const openingType = this.validateTransaction('type', InventoryTransactionType.STOCK_IN) as InventoryTransactionType;
+        const openingQuantity = this.validateTransaction('quantity', initialQuantity) as number;
+        const openingNotes = this.validateTransaction('notes', 'Opening stock') as string;
+        await tx.inventoryTransaction.create({ data: { inventoryItemId: item.id, actorId: userId, type: openingType, quantity: openingQuantity, quantityBefore: 0, quantityAfter: openingQuantity, notes: openingNotes } });
+      }
       await this.audit.createInTransaction(tx, { actorId: userId, action: 'CREATE', resourceType: 'inventoryItem', resourceId: item.id, description: 'Inventory item created', metadata: { farmId: farm.id, initialQuantity } });
       return item;
     });
@@ -105,17 +116,25 @@ export class InventoryService {
   async recordTransaction(userId: string, role: UserRole, id: string, dto: CreateInventoryTransactionDto) {
     const context = await this.itemContext(id);
     await this.assertCan(userId, role, AuthorizationAction.UPDATE, context.farmId, context.farm.ownerId, id);
+    const type = this.validateTransaction('type', dto.type) as InventoryTransactionType;
+    const quantity = this.validateTransaction('quantity', dto.quantity) as number;
+    if (type !== InventoryTransactionType.ADJUSTMENT && quantity <= 0) {
+      throw new BadRequestException('Stock-in and stock-out quantities must be greater than zero.');
+    }
+    const unitCost = dto.unitCost === undefined ? undefined : this.validateTransaction('unitCost', dto.unitCost) as number;
+    const reference = dto.reference === undefined ? null : this.validateTransaction('reference', dto.reference) as string;
+    const notes = dto.notes === undefined ? null : this.validateTransaction('notes', dto.notes) as string;
     return this.prisma.$transaction(async (tx) => {
       const item = await tx.inventoryItem.findFirst({ where: { id, deletedAt: null }, select: { id: true, name: true, quantityOnHand: true, reorderLevel: true, unit: true } });
       if (!item) throw new NotFoundException('Inventory item not found.');
       const before = item.quantityOnHand;
-      const after = dto.type === InventoryTransactionType.STOCK_IN ? before + dto.quantity : dto.type === InventoryTransactionType.STOCK_OUT ? before - dto.quantity : dto.quantity;
-      if (dto.type === InventoryTransactionType.STOCK_OUT && dto.quantity > before) throw new BadRequestException('Stock-out quantity exceeds current stock.');
+      const after = type === InventoryTransactionType.STOCK_IN ? before + quantity : type === InventoryTransactionType.STOCK_OUT ? before - quantity : quantity;
+      if (type === InventoryTransactionType.STOCK_OUT && quantity > before) throw new BadRequestException('Stock-out quantity exceeds current stock.');
       if (!Number.isFinite(after) || after < 0) throw new BadRequestException('Inventory quantity cannot be negative.');
       const changed = await tx.inventoryItem.updateMany({ where: { id, deletedAt: null, quantityOnHand: before }, data: { quantityOnHand: after } });
       if (changed.count !== 1) throw new BadRequestException('Inventory changed concurrently. Refresh and retry the transaction.');
-      const transaction = await tx.inventoryTransaction.create({ data: { inventoryItemId: id, actorId: userId, type: dto.type, quantity: dto.quantity, quantityBefore: before, quantityAfter: after, unitCost: dto.unitCost, reference: dto.reference?.trim() || null, notes: dto.notes?.trim() || null } });
-      await this.audit.createInTransaction(tx, { actorId: userId, action: dto.type, resourceType: 'inventoryItem', resourceId: id, description: 'Inventory stock transaction recorded', metadata: { transactionId: transaction.id, quantityBefore: before, quantityAfter: after, unit: item.unit } });
+      const transaction = await tx.inventoryTransaction.create({ data: { inventoryItemId: id, actorId: userId, type, quantity, quantityBefore: before, quantityAfter: after, unitCost, reference, notes } });
+      await this.audit.createInTransaction(tx, { actorId: userId, action: type, resourceType: 'inventoryItem', resourceId: id, description: 'Inventory stock transaction recorded', metadata: { transactionId: transaction.id, quantityBefore: before, quantityAfter: after, unit: item.unit } });
       if (before > item.reorderLevel && after <= item.reorderLevel) await NotificationsService.createInTransaction(tx, { userId: context.farm.ownerId, type: 'LOW_STOCK', title: 'Inventory reorder alert', message: item.name + ' has reached ' + after + ' ' + item.unit + '.', href: '/app/marketplace?workspace=inventory', severity: after <= 0 ? 'CRITICAL' : 'WARNING', source: 'inventory', dedupeKey: 'inventory-low-stock:' + id + ':' + transaction.id });
       return { item: { id, quantityOnHand: after, unit: item.unit }, transaction };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -142,6 +161,10 @@ export class InventoryService {
     input: { itemId: string; sellerId: string; actorId: string; role: UserRole; orderId: string; quantity: number },
   ) {
     if (!Number.isFinite(input.quantity) || input.quantity <= 0) throw new BadRequestException('Marketplace stock quantity must be positive.');
+    const movementType = this.validateTransaction('type', InventoryTransactionType.STOCK_OUT) as InventoryTransactionType;
+    const movementQuantity = this.validateTransaction('quantity', input.quantity) as number;
+    const movementReference = this.validateTransaction('reference', 'marketplace-order:' + input.orderId) as string;
+    const movementNotes = this.validateTransaction('notes', 'Marketplace sale order ' + input.orderId) as string;
     const item = await tx.inventoryItem.findFirst({
       where: { id: input.itemId, deletedAt: null },
       select: { id: true, farmId: true, name: true, quantityOnHand: true, reorderLevel: true, unit: true, farm: { select: { ownerId: true } } },
@@ -149,24 +172,24 @@ export class InventoryService {
     if (!item || item.farm.ownerId !== input.sellerId) throw new BadRequestException('The linked inventory item is unavailable or no longer owned by this seller.');
     await this.assertCan(input.actorId, input.role, AuthorizationAction.UPDATE, item.farmId, item.farm.ownerId, item.id);
     const before = Number(item.quantityOnHand);
-    if (before < input.quantity) throw new BadRequestException('Insufficient inventory stock to complete this Marketplace order.');
+    if (before < movementQuantity) throw new BadRequestException('Insufficient inventory stock to complete this Marketplace order.');
     const changed = await tx.inventoryItem.updateMany({
-      where: { id: item.id, deletedAt: null, quantityOnHand: { equals: before, gte: input.quantity } },
-      data: { quantityOnHand: { decrement: input.quantity } },
+      where: { id: item.id, deletedAt: null, quantityOnHand: { equals: before, gte: movementQuantity } },
+      data: { quantityOnHand: { decrement: movementQuantity } },
     });
     if (changed.count !== 1) throw new BadRequestException('Inventory changed concurrently. Refresh and retry order completion.');
-    const after = before - input.quantity;
+    const after = before - movementQuantity;
     const transaction = await tx.inventoryTransaction.create({
       data: {
-        inventoryItemId: item.id, actorId: input.actorId, type: InventoryTransactionType.STOCK_OUT,
-        quantity: input.quantity, quantityBefore: before, quantityAfter: after,
-        reference: 'marketplace-order:' + input.orderId, notes: 'Marketplace sale order ' + input.orderId,
+        inventoryItemId: item.id, actorId: input.actorId, type: movementType,
+        quantity: movementQuantity, quantityBefore: before, quantityAfter: after,
+        reference: movementReference, notes: movementNotes,
       },
     });
     await this.audit.createInTransaction(tx, {
-      actorId: input.actorId, action: 'STOCK_OUT', resourceType: 'inventoryItem', resourceId: item.id,
+      actorId: input.actorId, action: movementType, resourceType: 'inventoryItem', resourceId: item.id,
       description: 'Inventory stock decremented by completed Marketplace sale',
-      metadata: { orderId: input.orderId, quantity: input.quantity, quantityBefore: before, quantityAfter: after, unit: item.unit },
+      metadata: { orderId: input.orderId, quantity: movementQuantity, quantityBefore: before, quantityAfter: after, unit: item.unit },
     });
     if (before > item.reorderLevel && after <= item.reorderLevel) {
       await NotificationsService.createInTransaction(tx, {
