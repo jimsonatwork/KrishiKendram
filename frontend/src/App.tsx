@@ -1314,6 +1314,7 @@ function FarmerDashboard({
 }: {
   user: AuthUser
 }) {
+  const navigate = useNavigate()
   const [farms, setFarms] = useState<Farm[]>([])
   const [crops, setCrops] = useState<Crop[]>([])
   const [loading, setLoading] = useState(true)
@@ -1432,9 +1433,12 @@ function FarmerDashboard({
               />
             ) : (
               farms.slice(0, 4).map((farm) => (
-                <div
+                <button
                   key={farm.id}
-                  className="flex items-center gap-4 rounded-xl border p-4"
+                  type="button"
+                  onClick={() => navigate('/app/farms?farmId=' + encodeURIComponent(farm.id))}
+                  aria-label={'Open ' + farm.name}
+                  className="flex w-full items-center gap-4 rounded-xl border p-4 text-left transition hover:border-primary/50 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                 >
                   <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
                     <Sprout className="size-5" />
@@ -1456,7 +1460,7 @@ function FarmerDashboard({
                   </div>
 
                   <ChevronRight className="size-4 text-muted-foreground" />
-                </div>
+                </button>
               ))
             )}
           </div>
