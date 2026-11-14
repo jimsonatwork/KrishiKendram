@@ -91,7 +91,12 @@ export class LivestockService {
       ownerId: await this.owner(item.id, item.farm.ownerId),
     });
   }
-  async create(userId: string, role: UserRole, dto: CreateLivestockDto) {
+  async create(
+    userId: string,
+    role: UserRole,
+    dto: CreateLivestockDto,
+    tx?: Prisma.TransactionClient,
+  ) {
     const farm = await this.prisma.farm.findUnique({
       where: { id: dto.farmId },
       select: { id: true, ownerId: true },
@@ -109,9 +114,8 @@ export class LivestockService {
 
     const data = this.validate(dto);
     delete data.farmId;
-
-    return this.prisma.$transaction(async (tx) => {
-      const livestock = await tx.livestock.create({
+    const createInTransaction = async (client: Prisma.TransactionClient) => {
+      const livestock = await client.livestock.create({
         data: {
           farmId: farm.id,
           ...(data as any),
@@ -119,9 +123,9 @@ export class LivestockService {
         },
       });
       await this.relationships.createOwnerRelationship(
-        tx, 'livestock', livestock.id, farm.ownerId, livestock.createdAt,
+        client, 'livestock', livestock.id, farm.ownerId, livestock.createdAt,
       );
-      await this.audit.createInTransaction(tx, {
+      await this.audit.createInTransaction(client, {
         actorId: userId,
         action: 'CREATE',
         resourceType: 'livestock',
@@ -129,7 +133,9 @@ export class LivestockService {
         description: 'Livestock created.',
       });
       return livestock;
-    });
+    };
+
+    return tx ? createInTransaction(tx) : this.prisma.$transaction(createInTransaction);
   }
 
   async findMine(userId: string, role: UserRole) {
@@ -140,8 +146,28 @@ export class LivestockService {
       action: AuthorizationAction.READ,
       ownerId: userId,
     });
+    // A livestock record can be transferred independently of its farm. Include
+    // resources whose active temporal OWNER relationship belongs to this user,
+    // even when the underlying farm still has a different owner.
+    const ownedRelationships = await this.prisma.resourceRelationship.findMany({
+      where: {
+        resourceType: 'livestock',
+        relationshipType: 'OWNER',
+        userId,
+        endedAt: null,
+      },
+      select: { resourceId: true },
+    });
+    const relationshipOwnedIds = ownedRelationships.map((item: { resourceId: string }) => item.resourceId);
+
     return this.prisma.livestock.findMany({
-      where: { deletedAt: null, farm: { ownerId: userId } },
+      where: {
+        deletedAt: null,
+        OR: [
+          { farm: { ownerId: userId } },
+          { id: { in: relationshipOwnedIds } },
+        ],
+      },
       include: { farm: true },
       orderBy: { createdAt: 'desc' },
     });

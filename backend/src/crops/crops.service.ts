@@ -40,6 +40,7 @@ export class CropsService {
     userId: string,
     role: UserRole,
     dto: CreateCropDto,
+    tx?: Prisma.TransactionClient,
   ) {
     return this.createCanonical(
       dto.farmId,
@@ -67,6 +68,7 @@ export class CropsService {
         preventSameDayDuplicate: false,
         preserveNullDates: true,
       },
+      tx,
     );
   }
 
@@ -131,6 +133,7 @@ export class CropsService {
       season?: CropSeason;
       status?: CropStatus;
       sowingDate?: Date;
+      sowingDateUnknown?: boolean;
       harvestDate?: Date;
       area?: number;
       unit?: string;
@@ -147,7 +150,8 @@ export class CropsService {
       {
         defaultSeason: CropSeason.UNKNOWN,
         defaultStatus: CropStatus.SOWN,
-        defaultSowingDate: new Date(),
+        defaultSowingDate: input.sowingDateUnknown ? undefined : new Date(),
+        preserveNullDates: input.sowingDateUnknown === true,
         preventSameDayDuplicate: true,
       },
       tx,
