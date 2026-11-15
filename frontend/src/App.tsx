@@ -87,6 +87,7 @@ const ShoppingPage = lazy(() => import('@/pages/marketplace/ShoppingPage').then(
 const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })))
 const NotificationsPage = lazy(() => import('@/pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })))
 const SessionsPage = lazy(() => import('@/pages/security/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const PasswordRecoveryPage = lazy(() => import('@/pages/PasswordRecoveryPage'))
 const ActivitiesPage = lazy(() => import('@/pages/activity/ActivitiesPage').then((m) => ({ default: m.ActivitiesPage })))
 const HistoryPage = lazy(() => import('@/pages/activity/HistoryPage').then((m) => ({ default: m.HistoryPage })))
 const AIIntakePage = lazy(() => import('@/pages/intake/AIIntakePage').then((m) => ({ default: m.AIIntakePage })))
@@ -750,6 +751,14 @@ function AuthPage({
                     : 'Create account'}
               </Button>
             </form>
+
+            {isLogin && (
+              <div className="mt-3 text-right text-sm">
+                <Link to="/forgot-password" className="font-medium text-primary hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
+            )}
 
             <div className="mt-6 border-t pt-5 text-center text-sm text-muted-foreground">
               {isLogin ? (
@@ -1904,6 +1913,16 @@ function App() {
           element={
             <AuthPage mode="register" />
           }
+        />
+
+        <Route
+          path="/forgot-password"
+          element={<PasswordRecoveryPage />}
+        />
+
+        <Route
+          path="/reset-password"
+          element={<PasswordRecoveryPage />}
         />
 
         <Route

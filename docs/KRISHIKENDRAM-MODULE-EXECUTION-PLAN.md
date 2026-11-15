@@ -812,16 +812,17 @@ The independent God Configuration approval request and Super Admin approval-deci
 - [x] Security & Sessions frontend page and navigation.
 - [x] Live authenticated Super Admin API acceptance: session list/current marker, single-session revoke, revoke-others, current-session preservation and post-revocation HTTP 401. Three synthetic test sessions were used and all were revoked; no existing user session was changed.
 - [x] Security & Sessions browser E2E: 2/2 passed (active device listing, single-device revoke, revoke-others and current-device preservation).
-- [ ] Account recovery lifecycle with safe non-enumerating responses, expiring single-use challenges, abuse controls and delivery adapter. Do not expose recovery tokens in API responses or logs.
+- [~] Account recovery code/database/UI complete; 5/5 focused tests, backend/frontend builds and API smoke passed. Live SMTP delivery remains blocked until SMTP_HOST, EMAIL_FROM and APP_BASE_URL are configured and verified. Do not expose recovery tokens in API responses or logs.
 - [ ] Organization lifecycle: organization records, membership/roles, invitation/acceptance, ownership transfer and audit/history boundaries.
 - [ ] User profile lifecycle: verified contact changes, consent, field-policy/Registry parity and authenticated self-service acceptance.
 - [ ] Full Gate 2 regression, frontend E2E, CBA C→B→A promotion and remote hash verification.
 
 ### Next implementation order
-1. Implement the account recovery/delivery adapter.
-2. Finish organization and user-profile lifecycle.
-3. Continue domain sequence: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → remaining platform modules.
-4. Keep external payment provider, merchant onboarding, legal/tax review and production object-storage as explicitly gated external dependencies; do not represent sandbox flows as real money movement.
+1. Configure and verify SMTP delivery when credentials are available; do not block implementation of the remaining Gate 2 modules on this external dependency.
+2. Implement organization membership/invitation lifecycle.
+3. Implement user profile/contact verification/consent lifecycle.
+4. Continue domain sequence: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → remaining platform modules.
+5. Keep external payment provider, merchant onboarding, legal/tax review and production object-storage as explicitly gated external dependencies; do not represent sandbox flows as real money movement.
 
 
 ### CBA development checkpoint — 2026-11-15 13:40 IST

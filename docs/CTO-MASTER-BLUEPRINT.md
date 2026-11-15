@@ -3900,3 +3900,10 @@ Gate 2 is not complete. Remaining work: live authenticated real-role session API
 - The all-ref Git bundle and SHA256 manifest are verified under D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\.
 - Development branch cto/identity-session-management-20261115 was pushed to the Integration remote; git ls-remote confirmed the exact commit SHA.
 - This is a development-branch checkpoint only. Gate 2 remains open, so Integration main and canonical origin/main are intentionally unchanged.
+
+
+### Gate 2 account recovery implementation — 2026-11-15
+- Implemented password recovery challenge persistence, request/reset endpoints, email adapter, public forgot/reset UI and sign-in link.
+- Security: generic response independent of account existence; SHA-256 token hash with server-side pepper; 20-minute expiry; single-use consumption; identifier/IP request limits; Registry password policy; audit trail; revoke all active sessions on reset.
+- Database migration 20261115140500_password_recovery_challenges is applied. Focused service tests pass 5/5; backend build and frontend production build pass. Live request API smoke returned the generic 201 response; invalid-token reset smoke returned the expected 400 response.
+- SMTP_HOST, EMAIL_FROM and APP_BASE_URL are absent from the active backend environment. Actual email delivery and real-user link completion remain unverified, so the recovery delivery gate remains open pending SMTP configuration.

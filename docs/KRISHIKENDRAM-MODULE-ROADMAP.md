@@ -472,3 +472,10 @@ Current codebase regression: backend 79/79 suites and 777/777 tests passed; fron
 - Live authenticated Super Admin API acceptance passed for session listing, current-device marker, single-device revoke, revoke-others, current-session preservation and immediate HTTP 401 after current-session revocation.
 - Security & Sessions browser E2E passed 2/2 with one worker. The page supports active device visibility and the two revoke flows.
 - The next Gate 2 increment is account recovery and its delivery adapter; organization and user-profile lifecycle follow.
+
+
+### Gate 2 password recovery tranche — 2026-11-15
+- Code and database tranche implemented; migration applied.
+- Focused tests: 5/5 passed. Backend build: passed. Frontend production build: passed.
+- Live API smoke: recovery request returned generic 201; invalid/expired reset token returned generic 400.
+- External dependency: active backend environment has no SMTP_HOST, EMAIL_FROM or APP_BASE_URL. Actual delivery remains pending configuration and end-to-end mail verification. Gate 2 remains open.

@@ -359,6 +359,18 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  requestPasswordRecovery: (email: string) =>
+    request<{ message: string }>('/auth/password-recovery/request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ message: string }>('/auth/password-recovery/reset', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+
   users: (token: string) =>
     request<AdminUser[]>('/users', {
       headers: {

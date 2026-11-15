@@ -11,10 +11,15 @@ import {
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { AuthService } from './auth.service';
+import { PasswordRecoveryService } from './password-recovery.service';
 
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import {
+  RequestPasswordRecoveryDto,
+  ResetPasswordDto,
+} from './dto/password-recovery.dto';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -23,7 +28,28 @@ import { CurrentUser } from './decorators/current-user.decorator';
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly passwordRecovery: PasswordRecoveryService,
   ) {}
+
+  @Post('password-recovery/request')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ auth: { limit: 3, ttl: 60_000 } })
+  requestPasswordRecovery(
+    @Body() dto: RequestPasswordRecoveryDto,
+    @Req() req: any,
+  ) {
+    return this.passwordRecovery.request(dto.email, req.ip, req.headers?.['user-agent']);
+  }
+
+  @Post('password-recovery/reset')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ auth: { limit: 5, ttl: 60_000 } })
+  resetPassword(
+    @Body() dto: ResetPasswordDto,
+    @Req() req: any,
+  ) {
+    return this.passwordRecovery.reset(dto.token, dto.newPassword, req.ip, req.headers?.['user-agent']);
+  }
 
   @Post('register')
   @UseGuards(ThrottlerGuard)
