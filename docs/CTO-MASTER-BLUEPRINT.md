@@ -3892,3 +3892,11 @@ Gate 2 is not complete. Remaining work: live authenticated real-role session API
 - Result: 2/2 passed with one worker. Tests cover current-device identification, active-device listing, single-device revocation, revoke-all-other-devices and preservation of the current session.
 - The test fixture supplies the expected AI Voice Agent manifest shape; the initial fixture's generic empty-array response was corrected. No VoiceAgent production change was required.
 - Security & Sessions API and browser acceptance are now green. Remaining Gate 2 work is account recovery/delivery, organization lifecycle, user-profile lifecycle and the complete CBA promotion gate.
+
+
+### Gate 2 C-branch CBA checkpoint — 2026-11-15 13:40 IST
+
+- Commit 8b15ad10bac03280264bc18889fd7948b75a474f records the multi-device session tranche.
+- The all-ref Git bundle and SHA256 manifest are verified under D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\.
+- Development branch cto/identity-session-management-20261115 was pushed to the Integration remote; git ls-remote confirmed the exact commit SHA.
+- This is a development-branch checkpoint only. Gate 2 remains open, so Integration main and canonical origin/main are intentionally unchanged.

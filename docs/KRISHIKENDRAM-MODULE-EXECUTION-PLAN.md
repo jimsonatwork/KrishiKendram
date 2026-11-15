@@ -822,3 +822,10 @@ The independent God Configuration approval request and Super Admin approval-deci
 2. Finish organization and user-profile lifecycle.
 3. Continue domain sequence: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → remaining platform modules.
 4. Keep external payment provider, merchant onboarding, legal/tax review and production object-storage as explicitly gated external dependencies; do not represent sandbox flows as real money movement.
+
+
+### CBA development checkpoint — 2026-11-15 13:40 IST
+- Commit: 8b15ad10bac03280264bc18889fd7948b75a474f (feat(auth): add revocable multi-device sessions).
+- Verified all-ref bundle and SHA256 manifest: D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-auth-sessions-20261115.bundle.
+- Pushed C branch to Integration remote and verified exact remote branch hash by git ls-remote: cto/identity-session-management-20261115 → 8b15ad10bac03280264bc18889fd7948b75a474f.
+- Canonical origin/main remains at fb252d5. No promotion to Integration main or canonical main has been made; Gate 2 closure is still required.
