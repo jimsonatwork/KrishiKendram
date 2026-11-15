@@ -1,8 +1,10 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 
 import { JwtService } from '@nestjs/jwt';
 
@@ -151,7 +153,7 @@ export class AuthService {
     return result;
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, userAgent?: string) {
     const identifier = dto.identifier.trim();
     const user = await this.prisma.user.findFirst({
       where: { OR: [{ email: identifier }, { mobile: identifier }] },
@@ -172,7 +174,14 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const payload = { sub: user.id, role: user.role, authorityTier: user.authorityTier };
+    const sessionId = randomUUID();
+    const refreshExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const payload = {
+      sub: user.id,
+      role: user.role,
+      authorityTier: user.authorityTier,
+      sid: sessionId,
+    };
     const accessToken = await this.jwtService.signAsync(payload);
     const refreshToken = await this.jwtService.signAsync(payload, { expiresIn: '7d' });
     const refreshTokenHash = await bcrypt.hash(refreshToken, 12);
@@ -180,15 +189,51 @@ export class AuthService {
     const safeUser = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.user.updateMany({
         where: { id: user.id, status: UserStatus.ACTIVE, passwordHash: user.passwordHash },
-        data: { refreshTokenHash, failedLoginCount: 0, lockedUntil: null, lastLoginAt: now, lastSeenAt: now },
+        data: {
+          refreshTokenHash: null,
+          failedLoginCount: 0,
+          lockedUntil: null,
+          lastLoginAt: now,
+          lastSeenAt: now,
+        },
       });
-      if (changed.count !== 1) throw new UnauthorizedException('Account credentials changed. Please sign in again.');
+      if (changed.count !== 1) {
+        throw new UnauthorizedException('Account credentials changed. Please sign in again.');
+      }
+
+      await tx.authSession.create({
+        data: {
+          id: sessionId,
+          userId: user.id,
+          refreshTokenHash,
+          userAgent: userAgent?.slice(0, 512) || null,
+          expiresAt: refreshExpiresAt,
+        },
+      });
+
       await this.auditService.createInTransaction(tx, {
-        actorId: user.id, action: 'LOGIN', resourceType: 'USER', resourceId: user.id,
+        actorId: user.id,
+        action: 'LOGIN',
+        resourceType: 'USER',
+        resourceId: user.id,
         description: 'User ' + user.name + ' logged in',
+        metadata: { sessionId },
       });
-      const { passwordHash: _passwordHash, refreshTokenHash: _refreshHash, failedLoginCount: _failed, lockedUntil: _locked, ...safe } = user;
-      return { ...safe, failedLoginCount: 0, lockedUntil: null, lastLoginAt: now, lastSeenAt: now };
+
+      const {
+        passwordHash: _passwordHash,
+        refreshTokenHash: _refreshHash,
+        failedLoginCount: _failed,
+        lockedUntil: _locked,
+        ...safe
+      } = user;
+      return {
+        ...safe,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        lastLoginAt: now,
+        lastSeenAt: now,
+      };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return { accessToken, refreshToken, user: safeUser };
@@ -250,52 +295,239 @@ export class AuthService {
     return dbUser;
   }
 
-  async logout(userId: string) {
+  async logout(userId: string, sessionId: string) {
+    if (!sessionId) throw new UnauthorizedException('Session is invalid. Sign in again.');
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: userId }, data: { refreshTokenHash: null, lastSeenAt: now } });
+      const revoked = await tx.authSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+        data: { revokedAt: now, revokeReason: 'USER_LOGOUT' },
+      });
+      if (revoked.count !== 1) throw new UnauthorizedException('Session is already revoked or expired.');
+      await tx.user.updateMany({
+        where: { id: userId },
+        data: { refreshTokenHash: null, lastSeenAt: now },
+      });
       await this.auditService.createInTransaction(tx, {
-        actorId: userId, action: 'LOGOUT', resourceType: 'USER', resourceId: userId,
+        actorId: userId,
+        action: 'LOGOUT',
+        resourceType: 'USER',
+        resourceId: userId,
         description: 'User logged out',
+        metadata: { sessionId },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { message: 'Logged out successfully' };
   }
 
+  async listSessions(userId: string, currentSessionId: string) {
+    const now = new Date();
+    const sessions = await this.prisma.authSession.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: now } },
+      orderBy: { lastUsedAt: 'desc' },
+      select: {
+        id: true,
+        userAgent: true,
+        createdAt: true,
+        lastUsedAt: true,
+        expiresAt: true,
+      },
+    });
+    return sessions.map((session) => ({
+      ...session,
+      isCurrent: session.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(userId: string, sessionId: string) {
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      const revoked = await tx.authSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+        data: { revokedAt: now, revokeReason: 'USER_REVOKED' },
+      });
+      if (revoked.count !== 1) throw new NotFoundException('Active session not found.');
+      await this.auditService.createInTransaction(tx, {
+        actorId: userId,
+        action: 'SESSION_REVOKED',
+        resourceType: 'USER',
+        resourceId: userId,
+        description: 'User revoked a device session.',
+        metadata: { sessionId },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return { message: 'Session revoked successfully' };
+  }
+
+  async revokeOtherSessions(userId: string, currentSessionId: string) {
+    if (!currentSessionId) throw new UnauthorizedException('Session is invalid. Sign in again.');
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const revoked = await tx.authSession.updateMany({
+        where: {
+          userId,
+          id: { not: currentSessionId },
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { revokedAt: now, revokeReason: 'USER_REVOKED_OTHERS' },
+      });
+      await this.auditService.createInTransaction(tx, {
+        actorId: userId,
+        action: 'OTHER_SESSIONS_REVOKED',
+        resourceType: 'USER',
+        resourceId: userId,
+        description: 'User revoked all other device sessions.',
+        metadata: { currentSessionId, revokedCount: revoked.count },
+      });
+      return { revokedCount: revoked.count };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   async refresh(dto: RefreshTokenDto) {
-    let payload: { sub?: string };
+    let payload: { sub?: string; sid?: string };
     try {
       payload = await this.jwtService.verifyAsync(dto.refreshToken);
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
     }
-    if (!payload.sub) throw new UnauthorizedException('Invalid refresh token');
-
-    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user || !user.refreshTokenHash || user.status !== UserStatus.ACTIVE) {
+    if (!payload.sub) {
       throw new UnauthorizedException('Invalid refresh token');
     }
-    const valid = await bcrypt.compare(dto.refreshToken, user.refreshTokenHash);
+    if (!payload.sid) {
+      return this.migrateLegacyRefreshToken(dto.refreshToken, payload.sub);
+    }
+
+    const [user, session] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: payload.sub } }),
+      this.prisma.authSession.findUnique({ where: { id: payload.sid } }),
+    ]);
+    const now = new Date();
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      !session ||
+      session.userId !== user.id ||
+      session.revokedAt ||
+      session.expiresAt <= now
+    ) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const valid = await bcrypt.compare(dto.refreshToken, session.refreshTokenHash);
     if (!valid) throw new UnauthorizedException('Invalid refresh token');
 
-    const newPayload = { sub: user.id, role: user.role, authorityTier: user.authorityTier };
+    const refreshExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const newPayload = {
+      sub: user.id,
+      role: user.role,
+      authorityTier: user.authorityTier,
+      sid: session.id,
+    };
     const accessToken = await this.jwtService.signAsync(newPayload);
     const refreshToken = await this.jwtService.signAsync(newPayload, { expiresIn: '7d' });
     const refreshTokenHash = await bcrypt.hash(refreshToken, 12);
 
     await this.prisma.$transaction(async (tx) => {
-      const rotated = await tx.user.updateMany({
-        where: { id: user.id, status: UserStatus.ACTIVE, refreshTokenHash: user.refreshTokenHash },
-        data: { refreshTokenHash, lastSeenAt: new Date() },
+      const activeUser = await tx.user.updateMany({
+        where: { id: user.id, status: UserStatus.ACTIVE },
+        data: { lastSeenAt: now },
       });
-      if (rotated.count !== 1) throw new UnauthorizedException('Refresh token was already used. Sign in again.');
+      if (activeUser.count !== 1) {
+        throw new UnauthorizedException('Account is no longer active.');
+      }
+
+      const rotated = await tx.authSession.updateMany({
+        where: {
+          id: session.id,
+          userId: user.id,
+          refreshTokenHash: session.refreshTokenHash,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: {
+          refreshTokenHash,
+          lastUsedAt: now,
+          expiresAt: refreshExpiresAt,
+        },
+      });
+      if (rotated.count !== 1) {
+        throw new UnauthorizedException('Refresh token was already used. Sign in again.');
+      }
+
       await this.auditService.createInTransaction(tx, {
-        actorId: user.id, action: 'TOKEN_REFRESHED', resourceType: 'USER', resourceId: user.id,
+        actorId: user.id,
+        action: 'TOKEN_REFRESHED',
+        resourceType: 'USER',
+        resourceId: user.id,
         description: 'Session refresh token rotated.',
+        metadata: { sessionId: session.id },
       });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return { accessToken, refreshToken };
+  }
+
+  private async migrateLegacyRefreshToken(refreshToken: string, userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (
+      !user ||
+      user.status !== UserStatus.ACTIVE ||
+      !user.refreshTokenHash
+    ) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const valid = await bcrypt.compare(refreshToken, user.refreshTokenHash);
+    if (!valid) throw new UnauthorizedException('Invalid refresh token');
+
+    const now = new Date();
+    const sessionId = randomUUID();
+    const refreshExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const payload = {
+      sub: user.id,
+      role: user.role,
+      authorityTier: user.authorityTier,
+      sid: sessionId,
+    };
+    const accessToken = await this.jwtService.signAsync(payload);
+    const nextRefreshToken = await this.jwtService.signAsync(payload, { expiresIn: '7d' });
+    const refreshTokenHash = await bcrypt.hash(nextRefreshToken, 12);
+
+    await this.prisma.$transaction(async (tx) => {
+      const migrated = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          status: UserStatus.ACTIVE,
+          refreshTokenHash: user.refreshTokenHash,
+        },
+        data: { refreshTokenHash: null, lastSeenAt: now },
+      });
+      if (migrated.count !== 1) {
+        throw new UnauthorizedException('Refresh token was already migrated. Sign in again.');
+      }
+
+      await tx.authSession.create({
+        data: {
+          id: sessionId,
+          userId: user.id,
+          refreshTokenHash,
+          userAgent: null,
+          expiresAt: refreshExpiresAt,
+        },
+      });
+
+      await this.auditService.createInTransaction(tx, {
+        actorId: user.id,
+        action: 'TOKEN_REFRESHED',
+        resourceType: 'USER',
+        resourceId: user.id,
+        description: 'Legacy single-device session migrated to device session management.',
+        metadata: { sessionId, migratedLegacySession: true },
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    return { accessToken, refreshToken: nextRefreshToken };
   }
 
   private validateUserField(

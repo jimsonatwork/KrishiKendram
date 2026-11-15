@@ -81,6 +81,15 @@ export type CreateAiFactCandidateInput = {
   sessionId?: string
 }
 
+export type AuthSession = {
+  id: string
+  userAgent: string | null
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+  isCurrent: boolean
+}
+
 export type AdminUser = {
   id: string
   name: string
@@ -707,6 +716,23 @@ export const api = {
       headers: {
         Authorization: `Bearer ${token}`,
       },
+    }),
+
+  authSessions: (token: string) =>
+    request<AuthSession[]>('/auth/sessions', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  revokeAuthSession: (token: string, sessionId: string) =>
+    request('/auth/sessions/' + encodeURIComponent(sessionId), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  revokeOtherAuthSessions: (token: string) =>
+    request<{ revokedCount: number }>('/auth/sessions/revoke-others', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
     }),
 
   createFarm: (

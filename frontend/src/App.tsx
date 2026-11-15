@@ -86,6 +86,7 @@ const MarketplacePage = lazy(() => import('@/pages/marketplace/MarketplacePage')
 const ShoppingPage = lazy(() => import('@/pages/marketplace/ShoppingPage').then((m) => ({ default: m.ShoppingPage })))
 const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })))
 const NotificationsPage = lazy(() => import('@/pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })))
+const SessionsPage = lazy(() => import('@/pages/security/SessionsPage').then((m) => ({ default: m.SessionsPage })))
 const ActivitiesPage = lazy(() => import('@/pages/activity/ActivitiesPage').then((m) => ({ default: m.ActivitiesPage })))
 const HistoryPage = lazy(() => import('@/pages/activity/HistoryPage').then((m) => ({ default: m.HistoryPage })))
 const AIIntakePage = lazy(() => import('@/pages/intake/AIIntakePage').then((m) => ({ default: m.AIIntakePage })))
@@ -983,6 +984,11 @@ function PortalLayout({
               href: '/app/system',
               icon: <Settings />,
             },
+            {
+              label: 'Security & Sessions',
+              href: '/app/security/sessions',
+              icon: <ShieldCheck />,
+            },
           ]
         : [
             {
@@ -1050,6 +1056,11 @@ function PortalLayout({
               href: '/app/intake',
               icon: <Cloud />,
             },
+            {
+              label: 'Security & Sessions',
+              href: '/app/security/sessions',
+              icon: <ShieldCheck />,
+            },
             ...(user.role === 'ADMIN' ? [
               {
                 label: 'Modules',
@@ -1094,6 +1105,8 @@ function PortalLayout({
     content = <ReportsPage />
   } else if (location.pathname === '/app/notifications') {
     content = <NotificationsPage />
+  } else if (location.pathname === '/app/security/sessions') {
+    content = <SessionsPage />
   } else if (location.pathname === '/app/livestock') {
     content = <LivestockPage />
   } else if (location.pathname === '/app/marketplace') {

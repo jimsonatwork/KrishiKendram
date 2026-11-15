@@ -319,6 +319,24 @@ model User {
   aiConfirmedFactCandidates         ConversationFactCandidate[] @relation("ConversationFactCandidateConfirmedBy")
   godConfigurationApprovalRequests  GodConfigurationApproval[]  @relation("GodConfigurationApprovalRequester")
   godConfigurationApprovalDecisions GodConfigurationApproval[]  @relation("GodConfigurationApprovalApprover")
+  authSessions                      AuthSession[]
+}
+
+model AuthSession {
+  id               String    @id
+  userId           String
+  refreshTokenHash String
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  revokeReason     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([expiresAt])
 }
 
 // ============================================================
