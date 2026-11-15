@@ -830,3 +830,10 @@ The independent God Configuration approval request and Super Admin approval-deci
 - Verified all-ref bundle and SHA256 manifest: D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-auth-sessions-20261115.bundle.
 - Pushed C branch to Integration remote and verified exact remote branch hash by git ls-remote: cto/identity-session-management-20261115 → 8b15ad10bac03280264bc18889fd7948b75a474f.
 - Canonical origin/main remains at fb252d5. No promotion to Integration main or canonical main has been made; Gate 2 closure is still required.
+
+
+### Password recovery CBA checkpoint — 2026-11-15
+- Commit 2f20448593aee1b75fc64766084ad4b6b697230a pushed to Integration development branch and exact remote SHA verified.
+- 44-ref full-history bundle and SHA256 verified at D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-gate2-recovery-20261115.bundle.
+- API restart and health check succeeded; request and invalid-token smoke responses matched expected behavior.
+- Canonical main intentionally unchanged; Gate 2 remains open for SMTP delivery acceptance, organization lifecycle and user-profile lifecycle.
