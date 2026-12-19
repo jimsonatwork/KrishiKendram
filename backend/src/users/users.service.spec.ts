@@ -21,6 +21,9 @@ describe('UsersService - centralized field policy', () => {
     resourceRelationship: {
       findMany: jest.fn(),
     },
+    authSession: {
+      updateMany: jest.fn(),
+    },
     $transaction: jest.fn(async (callback) =>
       callback(prisma),
     ),

@@ -456,3 +456,26 @@ Current codebase regression: backend 79/79 suites and 777/777 tests passed; fron
 - Focused Marketplace service, settlement, buyer profile and seller governance tests passed. Fresh full backend regression: 83 suites / 814 tests passed, exit 0. Fresh backend Nest production build exit 0.
 - Cumulative authenticated write-handler semantic review: 111/132 (84.1%); 21 remain. Remaining write groups: RFQ (4), reviews (3), quote/order/payment/delivery lifecycle (14). This is a handler-review metric, not whole-module completion.
 - No commit or push. Existing branch/worktree preserved.
+
+
+## Reconciled module sequence after Gate 1 promotion — 2026-11-15
+
+- Gate 1 governance/module controls are promoted to canonical main at fb252d5. The older roadmap checkpoint that still described Gate 1 as pending is historical.
+- Active workstream: Gate 2 Identity / Authentication / Users. The multi-device session lifecycle, session revocation APIs, legacy refresh migration and Security & Sessions page are implemented and tested. The AuthSession migration is applied after a verified pre-migration D: database backup.
+- Gate 2 remaining: authenticated real-role session/browser acceptance; account recovery and delivery adapter; organization membership/invitation lifecycle; user profile/contact verification/consent lifecycle.
+- After Gate 2 closure, proceed in this order: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → Notifications/Reports/Search/Media/Messaging/External Integrations → Production readiness.
+- Preserve module completion percentages as estimates tied to documented acceptance evidence. Focused tests and authorization-handler review are separate metrics and must not be represented as whole-module completion.
+- External payment provider/merchant onboarding, live refunds/chargebacks/payouts, qualified tax/legal/accounting review and production object-storage remain gated dependencies; sandbox payment remains simulation-only.
+
+
+### Gate 2 session tranche acceptance update — 2026-11-15
+- Live authenticated Super Admin API acceptance passed for session listing, current-device marker, single-device revoke, revoke-others, current-session preservation and immediate HTTP 401 after current-session revocation.
+- Security & Sessions browser E2E passed 2/2 with one worker. The page supports active device visibility and the two revoke flows.
+- The next Gate 2 increment is account recovery and its delivery adapter; organization and user-profile lifecycle follow.
+
+
+### Gate 2 password recovery tranche — 2026-11-15
+- Code and database tranche implemented; migration applied.
+- Focused tests: 5/5 passed. Backend build: passed. Frontend production build: passed.
+- Live API smoke: recovery request returned generic 201; invalid/expired reset token returned generic 400.
+- External dependency: active backend environment has no SMTP_HOST, EMAIL_FROM or APP_BASE_URL. Actual delivery remains pending configuration and end-to-end mail verification. Gate 2 remains open.

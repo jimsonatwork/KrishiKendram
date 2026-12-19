@@ -13,14 +13,14 @@
 | Item | Current State |
 |---|---|
 | Repository | `/home/jj/Dev/KrishiKendram` (active WSL repo) |
-| Branch | `main` |
-| Current checkpoint | Marketplace Listing Vertical Slice — 29 Sep 2026 |
-| Current checkpoint message | Marketplace Listing Vertical Slice |
-| Current primary phase | Concrete product-domain vertical completion |
-| Current platform priority | Concrete domain coverage → authorization correctness → UI/runtime integration → release readiness |
-| Working-tree state at blueprint creation | Checked at each meaningful checkpoint |
-| Development mode | Incremental, reversible, test-driven |
-| Next major target | Close the reconciled core completion matrix before further domain expansion |
+| Branch | Canonical main at `fb252d5`; active C development branch `cto/identity-session-management-20261115` |
+| Current checkpoint | Gate 1 governance and module controls promoted through Integration — 15 Nov 2026 |
+| Current checkpoint message | merge: promote verified Gate 1 through Integration |
+| Current primary phase | Gate 2 Identity / Authentication / Users |
+| Current platform priority | Complete identity/session, recovery, organization and profile workflows; then resume domain-module closure |
+| Working-tree state | Gate 2 session-management increment in progress; verify git status at each checkpoint |
+| Development mode | Incremental, reversible, test-driven; preserve CBA C→B→A promotion boundaries |
+| Next major target | Close Gate 2 authenticated real-role acceptance, then continue Farm Assets → Farm Records → Livestock → Crops |
 
 ## Current Status
 
@@ -3851,3 +3851,59 @@ Live evidence: 189/189 resource capabilities covered; 758/758 role grants covere
 - Generic resource `name` is a shared central Registry field contract, not a Crop-only field. It is now defined in the shared generic-resource field-definition module and registered by RegistryModule. Resource-specific requirements remain overlays on the shared definition; do not duplicate generic fields inside individual module registries.
 - Crop resource validation tests must include the shared generic definition when checking all resource field references. Field validation tests must test the actual canonical definition, not a similarly named guessed field.
 - Full backend regression after the Registry correction and Marketplace concurrency hardening: 84 suites / 860 tests passed, exit 0. The two initial failures were test-contract mismatches and were corrected without weakening production authorization.
+
+
+## Gate 2 Identity / Authentication / Users — multi-device session increment — 2026-11-15 13:23 IST
+
+The canonical Gate 1 package is promoted at fb252d5. Gate 2 is now the active development phase on cto/identity-session-management-20261115.
+
+The AuthSession lifecycle is now implemented:
+- One independent AuthSession per login/device, with session ID claims on access and refresh JWTs.
+- Refresh-token hashes are stored per session and rotated using a conditional update inside a Serializable transaction.
+- JwtStrategy checks session ownership, revocation and expiry on every authenticated request, enabling immediate server-side revocation.
+- Users can list active sessions, revoke one other device, revoke all other devices, or log out the current device.
+- Password changes, account-status transitions, history restores and pending-deletion requests revoke active sessions transactionally.
+- Legacy single-refresh-token users are migrated exactly once on their next valid refresh; the old token is replaced by a session-bound token.
+- Security & Sessions page is available in authenticated navigation. User-Agent is bounded to 512 characters; raw IP addresses are not stored in AuthSession.
+
+Migration 20261115133000_auth_sessions was applied after a pre-migration custom-format PostgreSQL dump and globals capture were saved to D:. The dump, globals file and restore-list all passed SHA-256 verification. No database reset, Docker volume deletion or destructive migration was performed.
+
+Verification:
+- Prisma validate/generate: PASS.
+- Focused Auth/JWT/Users tests after legacy migration: 5 suites / 56 tests passed.
+- Full backend regression after the session lifecycle and account-revocation tranche: 85 suites / 866 tests passed. The later legacy-token compatibility branch has its own focused regression.
+- Backend TypeScript no-emit compile and Nest production build after the legacy-token change: exit 0.
+- Frontend TypeScript/Vite production build: exit 0; known main bundle warning approximately 525.71 KB minified.
+- Backend user systemd service restarted and API health returned HTTP 200.
+
+Gate 2 is not complete. Remaining work: live authenticated real-role session API/browser acceptance; account recovery with expiring single-use challenges and an actual configured delivery adapter; organization membership/invitation lifecycle; user profile/contact verification/consent lifecycle; full Gate 2 acceptance and C→B→A promotion. Do not expose recovery tokens or claim account recovery complete without delivery and abuse-control evidence.
+
+
+### Gate 2 live session API acceptance update — 2026-11-15 13:28 IST
+
+- Live authenticated Super Admin API acceptance passed: active session listing/current-device marker (HTTP 200), single-device revoke (HTTP 200), revoke-others (HTTP 200, exactly one other session revoked), current-session preservation (HTTP 200), and immediate request denial after revoking the current session (HTTP 401).
+- Three synthetic acceptance sessions were created and all were revoked. No existing user's active session was changed. Database audit/revocation evidence recorded USER_REVOKED and USER_REVOKED_OTHERS.
+- Remaining frontend gate: browser E2E of the Security & Sessions page. Gate 2 still remains open for account recovery/delivery, organization lifecycle and user-profile lifecycle.
+
+
+### Gate 2 Security & Sessions browser acceptance — 2026-11-15 13:35 IST
+
+- Added frontend Playwright acceptance for the signed-in device screen.
+- Result: 2/2 passed with one worker. Tests cover current-device identification, active-device listing, single-device revocation, revoke-all-other-devices and preservation of the current session.
+- The test fixture supplies the expected AI Voice Agent manifest shape; the initial fixture's generic empty-array response was corrected. No VoiceAgent production change was required.
+- Security & Sessions API and browser acceptance are now green. Remaining Gate 2 work is account recovery/delivery, organization lifecycle, user-profile lifecycle and the complete CBA promotion gate.
+
+
+### Gate 2 C-branch CBA checkpoint — 2026-11-15 13:40 IST
+
+- Commit 8b15ad10bac03280264bc18889fd7948b75a474f records the multi-device session tranche.
+- The all-ref Git bundle and SHA256 manifest are verified under D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\.
+- Development branch cto/identity-session-management-20261115 was pushed to the Integration remote; git ls-remote confirmed the exact commit SHA.
+- This is a development-branch checkpoint only. Gate 2 remains open, so Integration main and canonical origin/main are intentionally unchanged.
+
+
+### Gate 2 account recovery implementation — 2026-11-15
+- Implemented password recovery challenge persistence, request/reset endpoints, email adapter, public forgot/reset UI and sign-in link.
+- Security: generic response independent of account existence; SHA-256 token hash with server-side pepper; 20-minute expiry; single-use consumption; identifier/IP request limits; Registry password policy; audit trail; revoke all active sessions on reset.
+- Database migration 20261115140500_password_recovery_challenges is applied. Focused service tests pass 5/5; backend build and frontend production build pass. Live request API smoke returned the generic 201 response; invalid-token reset smoke returned the expected 400 response.
+- SMTP_HOST, EMAIL_FROM and APP_BASE_URL are absent from the active backend environment. Actual email delivery and real-user link completion remain unverified, so the recovery delivery gate remains open pending SMTP configuration.

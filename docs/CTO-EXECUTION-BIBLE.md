@@ -2716,3 +2716,23 @@ Live verification 15 November 2026: 189/189 resource capabilities covered, 758/7
 - Generic resource `name` is a shared central Registry field contract, not a Crop-only field. It is now defined in the shared generic-resource field-definition module and registered by RegistryModule. Resource-specific requirements remain overlays on the shared definition; do not duplicate generic fields inside individual module registries.
 - Crop resource validation tests must include the shared generic definition when checking all resource field references. Field validation tests must test the actual canonical definition, not a similarly named guessed field.
 - Full backend regression after the Registry correction and Marketplace concurrency hardening: 84 suites / 860 tests passed, exit 0. The two initial failures were test-contract mismatches and were corrected without weakening production authorization.
+
+
+## Gate 2 identity-session implementation standard — 2026-11-15 13:23 IST
+
+- A login is a device session, not a single user-wide refresh-token slot. Every successful login creates a distinct AuthSession row and session-bound access/refresh JWT claims.
+- Store only a bcrypt hash of each refresh token. Rotate it with a conditional compare-and-swap update in the same Serializable transaction as last-use/expiry updates and actor-attributed audit.
+- Every authenticated API request must reject a missing, revoked, expired or subject-mismatched session. Session revocation must take effect immediately for access-token use, not only at the next refresh.
+- Logout revokes only the current session. Self-service operations may list the caller's sessions, revoke one owned session or revoke all other sessions while preserving the current one. Enforce ownership in every query.
+- Password changes, status transitions, account-history restores and deletion requests revoke active sessions in the same transaction as the account lifecycle write.
+- Existing legacy refresh tokens without a session ID are accepted only through a one-time conditional migration into AuthSession. The old refresh hash is cleared atomically. Do not bypass the new session check for legacy access tokens.
+- User-Agent metadata is length-bounded. Do not add raw IP storage to AuthSession unless a separately reviewed security/privacy requirement demands it.
+- AuthSession migration is additive. Back up PostgreSQL independently before applying it; verify dump integrity and preserve all previous data and migration history. Never use db push or reset as a migration shortcut.
+- Recovery flows must not reveal whether an account exists, return reset secrets in API responses, or log tokens. Challenges must be expiring, single-use, rate-limited and delivered through an explicitly configured adapter. If no delivery adapter is configured, report the capability as unavailable rather than claiming recovery works.
+- Gate 2 remains open until real-role acceptance covers session list, single-device revoke, revoke-others, immediate post-revocation denial, legacy refresh migration, recovery delivery, organization membership and user-profile lifecycle.
+
+
+### Password recovery implementation gate — 2026-11-15
+- Password recovery uses expiring (20-minute), single-use challenges. Only a hash of the random token is persisted; the raw token is sent only through the configured email adapter and is never returned by the API or written to audit metadata.
+- Requests use a non-enumerating response, hashed identifier/IP rate-limit keys, bounded request/reset throttles, central Registry password validation, and audit events. Successful reset revokes every active device session and clears legacy refresh-token state.
+- SMTP delivery is configurable through APP_BASE_URL, SMTP_HOST/PORT/SECURE/USER/PASSWORD and EMAIL_FROM. No SMTP credentials are currently configured in this development environment; therefore code/API support is present but live email delivery remains an explicit acceptance blocker. Do not call recovery production-ready until a real message is delivered and the link is exercised end-to-end.

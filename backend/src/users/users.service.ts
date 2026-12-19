@@ -662,6 +662,21 @@ export class UsersService {
             },
           })
 
+        if (
+          dto.password !== undefined ||
+          (dto.status !== undefined && dto.status !== currentUser.status)
+        ) {
+          await tx.authSession.updateMany({
+            where: { userId: id, revokedAt: null },
+            data: {
+              revokedAt: new Date(),
+              revokeReason: dto.password !== undefined
+                ? 'PASSWORD_CHANGED'
+                : 'ACCOUNT_STATUS_CHANGED',
+            },
+          })
+        }
+
         const afterData =
           this.createUserSnapshot(
             updatedUser,
@@ -1037,6 +1052,14 @@ updateData.refreshTokenHash = null
             },
           })
 
+        await tx.authSession.updateMany({
+          where: { userId: id, revokedAt: null },
+          data: {
+            revokedAt: new Date(),
+            revokeReason: 'ACCOUNT_HISTORY_RESTORED',
+          },
+        })
+
         const afterData =
           this.createUserSnapshot(
             restored,
@@ -1284,6 +1307,14 @@ updateData.refreshTokenHash = null
               },
             })
 
+          await tx.authSession.updateMany({
+            where: { userId: user.id, revokedAt: null },
+            data: {
+              revokedAt: now,
+              revokeReason: 'ACCOUNT_DELETE_REQUESTED',
+            },
+          })
+
           const afterData =
             this.createUserSnapshot(
               updated,
@@ -1468,6 +1499,16 @@ updateData.refreshTokenHash = null
               updatedAt: true,
             },
           })
+
+        if (current.status !== status) {
+          await tx.authSession.updateMany({
+            where: { userId: id, revokedAt: null },
+            data: {
+              revokedAt: new Date(),
+              revokeReason: 'ACCOUNT_STATUS_CHANGED',
+            },
+          })
+        }
 
         const afterData =
           this.createUserSnapshot(

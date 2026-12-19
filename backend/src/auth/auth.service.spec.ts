@@ -7,6 +7,11 @@ describe('AuthService - centralized field policy', () => {
     user: {
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    authSession: {
+      updateMany: jest.fn(),
+      findMany: jest.fn(),
     },
     $transaction: jest.fn(),
   } as any;
@@ -210,23 +215,76 @@ describe('AuthService - centralized field policy', () => {
       prisma.user.create,
     ).not.toHaveBeenCalled();
   });
-  it('invalidates the refresh token and records logout in the same transaction', async () => {
-    prisma.user.update.mockResolvedValue({ id: 'user-1' });
+  it('revokes only the current device session and audits logout atomically', async () => {
+    prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
 
-    await expect(service.logout('user-1')).resolves.toEqual({ message: 'Logged out successfully' });
+    await expect(service.logout('user-1', 'session-1')).resolves.toEqual({
+      message: 'Logged out successfully',
+    });
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(prisma.user.update).toHaveBeenCalledWith({
+    expect(prisma.authSession.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'session-1',
+        userId: 'user-1',
+        revokedAt: null,
+        expiresAt: { gt: expect.any(Date) },
+      },
+      data: { revokedAt: expect.any(Date), revokeReason: 'USER_LOGOUT' },
+    });
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
       where: { id: 'user-1' },
       data: { refreshTokenHash: null, lastSeenAt: expect.any(Date) },
     });
-    expect(auditService.createInTransaction).toHaveBeenCalledWith(prisma, {
+    expect(auditService.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({
       actorId: 'user-1',
       action: 'LOGOUT',
-      resourceType: 'USER',
       resourceId: 'user-1',
-      description: 'User logged out',
-    });
+      metadata: { sessionId: 'session-1' },
+    }));
+  });
+
+  it('lists only the authenticated user sessions and marks the current device', async () => {
+    prisma.authSession.findMany.mockResolvedValue([
+      { id: 'session-1', userAgent: 'Browser A', createdAt: new Date(), lastUsedAt: new Date(), expiresAt: new Date(Date.now() + 1000) },
+      { id: 'session-2', userAgent: 'Browser B', createdAt: new Date(), lastUsedAt: new Date(), expiresAt: new Date(Date.now() + 1000) },
+    ]);
+
+    const sessions = await service.listSessions('user-1', 'session-1');
+
+    expect(prisma.authSession.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'user-1', revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+    }));
+    expect(sessions.map((session) => session.isCurrent)).toEqual([true, false]);
+  });
+
+  it('does not audit a session revocation when the session is not owned or active', async () => {
+    prisma.authSession.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.revokeSession('user-1', 'someone-elses-session'))
+      .rejects.toThrow('Active session not found.');
+    expect(auditService.createInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('revokes only other sessions and preserves the current session', async () => {
+    prisma.authSession.updateMany.mockResolvedValue({ count: 2 });
+
+    await expect(service.revokeOtherSessions('user-1', 'session-current'))
+      .resolves.toEqual({ revokedCount: 2 });
+
+    expect(prisma.authSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        userId: 'user-1',
+        id: { not: 'session-current' },
+        revokedAt: null,
+      }),
+      data: { revokedAt: expect.any(Date), revokeReason: 'USER_REVOKED_OTHERS' },
+    }));
+    expect(auditService.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({
+      action: 'OTHER_SESSIONS_REVOKED',
+      metadata: { currentSessionId: 'session-current', revokedCount: 2 },
+    }));
   });
 
   it('updates lastSeenAt and returns the safe current user profile', async () => {

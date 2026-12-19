@@ -20,6 +20,7 @@ export const APP_ROUTES: readonly AppRouteDefinition[] = [
   { key: 'finance', path: '/app/finance', label: 'Finance', audience: 'AUTHENTICATED' },
   { key: 'reports', path: '/app/reports', label: 'Reports', audience: 'AUTHENTICATED' },
   { key: 'notifications', path: '/app/notifications', label: 'Notifications', audience: 'AUTHENTICATED' },
+  { key: 'securitySessions', path: '/app/security/sessions', label: 'Security & Sessions', audience: 'AUTHENTICATED' },
   { key: 'livestock', path: '/app/livestock', label: 'Livestock', audience: 'AUTHENTICATED' },
   { key: 'marketplace', path: '/app/marketplace', label: 'Marketplace', audience: 'AUTHENTICATED' },
   { key: 'shop', path: '/app/shop', label: 'Shop & Compare', audience: 'AUTHENTICATED', parentKey: 'marketplace' },

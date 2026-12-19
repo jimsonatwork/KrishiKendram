@@ -774,3 +774,66 @@ The independent God Configuration approval request and Super Admin approval-deci
 - The six stale rows are only `farms/farmRecord` UPDATE/DELETE at GLOBAL, FARM and OWN scopes. The current Registry intentionally declares only READ/CREATE because Farm Records are append-only. All six stale rows have zero access grants; historic role assignments remain in the rows.
 - PermissionService filters resource permissions through current Registry declarations before AuthorizationService can use them. Added a live authorization assertion: UPDATE and DELETE on farmRecord are denied for active Admin, administrative Super Admin and Farmer despite the stale persisted rows. Result: passed.
 - Disposition: preserve the six historical rows until a separately reviewed audit/retention decision; do not delete or reintroduce UPDATE/DELETE capabilities. This is not a missing-grant defect.
+
+
+## Gate 1 promotion and Gate 2 identity-session tranche — 2026-11-15 13:23 IST
+
+### Reconciled repository position
+- Canonical GitHub main is at fb252d506da11cab1b183a0e29774268a3301f4e (merge: promote verified Gate 1 through Integration). The local canonical tracking ref was verified to match this exact SHA.
+- The previous Gate 1 continuation notes above were written before the 03:34 IST promotion and are historical, not the current gate position. Gate 1 governance/module-control work has since been promoted through Integration to canonical main.
+- Current development branch for the next package: cto/identity-session-management-20261115, based on the promoted canonical checkpoint. Existing untracked .cto-*, backup and execution-plan artifacts are preserved and must not be broadly staged or deleted.
+
+### Gate 2 — multi-device session lifecycle increment
+- Added additive Prisma model AuthSession and migration 20261115133000_auth_sessions.
+- Each login now creates an independent device session with a per-session bcrypt-hashed refresh token, session ID claim, bounded User-Agent metadata (512 characters), creation/last-use/expiry timestamps and revocation state. No raw IP address is stored.
+- JWT strategy checks the session record on every authenticated request. Revocation and expiry therefore block both refresh and authenticated API use immediately.
+- Refresh rotation is per session and uses a conditional state claim inside a Serializable transaction. Concurrent replay cannot rotate the same session twice.
+- Logout revokes only the current device. Authenticated users can list their active sessions, revoke one other device, or revoke all other devices while preserving the current one.
+- Password changes, account-status transitions, account-history restores and pending-deletion requests revoke active sessions in the same transaction as the account change.
+- Existing single-refresh-token users are not forced to re-register: their first valid legacy refresh migrates the old token into a new AuthSession exactly once. Legacy access tokens fail closed and the frontend refresh path performs this migration.
+- Added the authenticated Security & Sessions page to the farmer and Super Admin navigation.
+
+### Verification evidence
+- Prisma schema validation and client generation: PASS (Prisma Client 6.19.3).
+- Focused Auth + JWT strategy + Users regression after legacy-token migration: 5 suites / 56 tests passed, exit 0.
+- Full backend regression after the initial session implementation and user lifecycle revocation: 85 suites / 866 tests passed, exit 0. The subsequent legacy-refresh compatibility increment is covered by the focused 56-test rerun.
+- Backend TypeScript no-emit compile after the legacy-refresh increment: exit 0.
+- Backend Nest production build after the legacy-refresh increment: exit 0.
+- Frontend TypeScript/Vite production build with the Security & Sessions route: exit 0. Known main chunk warning remains approximately 525.71 KB minified.
+- PostgreSQL container remained running. Pre-migration custom-format database dump, globals capture and restore-list were written to D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\; all three SHA-256 checks passed.
+- Migration 20261115133000_auth_sessions is recorded as applied in _prisma_migrations. No data reset, volume deletion or destructive migration occurred.
+- Backend user service restarted; systemd user service is active and API health subsequently returned HTTP 200.
+
+### Gate 2 remains IN PROGRESS
+- [x] Multi-device session records, refresh rotation, revocation and self-service session list/revoke APIs.
+- [x] Immediate access-token session revocation enforcement.
+- [x] Legacy refresh-token one-time migration.
+- [x] Revoke sessions on password/status/deletion/history account transitions.
+- [x] Security & Sessions frontend page and navigation.
+- [x] Live authenticated Super Admin API acceptance: session list/current marker, single-session revoke, revoke-others, current-session preservation and post-revocation HTTP 401. Three synthetic test sessions were used and all were revoked; no existing user session was changed.
+- [x] Security & Sessions browser E2E: 2/2 passed (active device listing, single-device revoke, revoke-others and current-device preservation).
+- [~] Account recovery code/database/UI complete; 5/5 focused tests, backend/frontend builds and API smoke passed. Live SMTP delivery remains blocked until SMTP_HOST, EMAIL_FROM and APP_BASE_URL are configured and verified. Do not expose recovery tokens in API responses or logs.
+- [ ] Organization lifecycle: organization records, membership/roles, invitation/acceptance, ownership transfer and audit/history boundaries.
+- [ ] User profile lifecycle: verified contact changes, consent, field-policy/Registry parity and authenticated self-service acceptance.
+- [ ] Full Gate 2 regression, frontend E2E, CBA C→B→A promotion and remote hash verification.
+
+### Next implementation order
+1. Configure and verify SMTP delivery when credentials are available; do not block implementation of the remaining Gate 2 modules on this external dependency.
+2. Implement organization membership/invitation lifecycle.
+3. Implement user profile/contact verification/consent lifecycle.
+4. Continue domain sequence: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → remaining platform modules.
+5. Keep external payment provider, merchant onboarding, legal/tax review and production object-storage as explicitly gated external dependencies; do not represent sandbox flows as real money movement.
+
+
+### CBA development checkpoint — 2026-11-15 13:40 IST
+- Commit: 8b15ad10bac03280264bc18889fd7948b75a474f (feat(auth): add revocable multi-device sessions).
+- Verified all-ref bundle and SHA256 manifest: D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-auth-sessions-20261115.bundle.
+- Pushed C branch to Integration remote and verified exact remote branch hash by git ls-remote: cto/identity-session-management-20261115 → 8b15ad10bac03280264bc18889fd7948b75a474f.
+- Canonical origin/main remains at fb252d5. No promotion to Integration main or canonical main has been made; Gate 2 closure is still required.
+
+
+### Password recovery CBA checkpoint — 2026-11-15
+- Commit 2f20448593aee1b75fc64766084ad4b6b697230a pushed to Integration development branch and exact remote SHA verified.
+- 44-ref full-history bundle and SHA256 verified at D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-gate2-recovery-20261115.bundle.
+- API restart and health check succeeded; request and invalid-token smoke responses matched expected behavior.
+- Canonical main intentionally unchanged; Gate 2 remains open for SMTP delivery acceptance, organization lifecycle and user-profile lifecycle.

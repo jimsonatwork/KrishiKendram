@@ -29,33 +29,45 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
-    const user =
-      await this.prisma.user.findUnique({
-        where: {
-          id: payload.sub,
-        },
-        select: {
-          id: true,
-          role: true,
-          authorityTier: true,
-          status: true,
-        },
-      });
+    if (typeof payload?.sub !== 'string' || typeof payload?.sid !== 'string') {
+      throw new UnauthorizedException('Session is invalid. Sign in again.');
+    }
+
+    const now = new Date();
+    const session = await this.prisma.authSession.findFirst({
+      where: {
+        id: payload.sid,
+        userId: payload.sub,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      select: { id: true },
+    });
+    if (!session) {
+      throw new UnauthorizedException('Session is revoked or expired. Sign in again.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        role: true,
+        authorityTier: true,
+        status: true,
+      },
+    });
 
     if (!user) {
-      throw new UnauthorizedException(
-        'User account not found',
-      );
+      throw new UnauthorizedException('User account not found');
     }
 
     if (user.status !== UserStatus.ACTIVE) {
-      throw new UnauthorizedException(
-        'User account is not active',
-      );
+      throw new UnauthorizedException('User account is not active');
     }
 
     return {
       userId: user.id,
+      sessionId: session.id,
       role: user.role,
       authorityTier: user.authorityTier,
     };

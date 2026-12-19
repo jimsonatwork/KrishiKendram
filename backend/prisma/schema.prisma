@@ -319,6 +319,45 @@ model User {
   aiConfirmedFactCandidates         ConversationFactCandidate[] @relation("ConversationFactCandidateConfirmedBy")
   godConfigurationApprovalRequests  GodConfigurationApproval[]  @relation("GodConfigurationApprovalRequester")
   godConfigurationApprovalDecisions GodConfigurationApproval[]  @relation("GodConfigurationApprovalApprover")
+  authSessions                      AuthSession[]
+  passwordRecoveryChallenges       PasswordRecoveryChallenge[]
+}
+
+model AuthSession {
+  id               String    @id
+  userId           String
+  refreshTokenHash String
+  userAgent        String?
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  revokeReason     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([expiresAt])
+}
+
+model PasswordRecoveryChallenge {
+  id              String    @id @default(cuid())
+  userId          String?
+  identifierHash  String
+  requestIpHash   String?
+  channel         String?
+  tokenHash       String?
+  deliveryStatus  String    @default("PENDING")
+  createdAt       DateTime  @default(now())
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  failedAttempts  Int       @default(0)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([identifierHash, createdAt])
+  @@index([requestIpHash, createdAt])
+  @@index([userId, consumedAt, expiresAt])
 }
 
 // ============================================================
