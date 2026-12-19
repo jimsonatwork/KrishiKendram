@@ -3907,3 +3907,30 @@ Gate 2 is not complete. Remaining work: live authenticated real-role session API
 - Security: generic response independent of account existence; SHA-256 token hash with server-side pepper; 20-minute expiry; single-use consumption; identifier/IP request limits; Registry password policy; audit trail; revoke all active sessions on reset.
 - Database migration 20261115140500_password_recovery_challenges is applied. Focused service tests pass 5/5; backend build and frontend production build pass. Live request API smoke returned the generic 201 response; invalid-token reset smoke returned the expected 400 response.
 - SMTP_HOST, EMAIL_FROM and APP_BASE_URL are absent from the active backend environment. Actual email delivery and real-user link completion remain unverified, so the recovery delivery gate remains open pending SMTP configuration.
+
+## Gate 2 identity/profile lifecycle checkpoint — 2026-11-15
+The self-service profile API and `/app/profile` workspace expose only display name, preferred language and preferred input method. Contact identifiers remain read-only until expiring, single-use, rate-limited email/mobile verification challenges are implemented. User privacy consent must be purpose-scoped, append-only/revocable and historically auditable. Marketplace buyer consent and outbound messaging-recipient consent are separate domain agreements.
+
+## Module availability and route ownership — 2026-11-15
+Every authenticated application route is mapped to a canonical Registry owner. Child workspaces inherit their owner (Crops → Farms, Shop → Marketplace, profile/organizations/sessions/activities/history → Platform). Portal navigation reflects lifecycle state, and disabled workspaces show a warning while preserving permitted existing-record/history reads. Server-side AuthorizationService remains authoritative and blocks new mutations when a module is disabled. Safe lifecycle status is available to authenticated users; Registry definitions and governance remain Super Admin-only.
+
+The current top-level Registry lifecycle set comprises Platform, Farms, Livestock, Marketplace, Inventory, Finance, Notifications and Reports & Analytics. Farm Assets and Farm Records are embedded within Farms. Shared Search, Documents/Media, broad Messaging/Collaboration, External Integrations/Events, Additional Agri Domains and Knowledge/Education remain planned/not complete; do not expose placeholder navigation entries.
+
+## Profile and availability verification — 2026-11-15
+Verified evidence: backend 5 suites / 96 tests; backend build exit 0; frontend TypeScript/Vite production build exit 0; serial browser acceptance 2/2 for module availability and profile save/reload; `git diff --check` passed. Gate 2 remains open for purpose-scoped platform privacy consent, verified email/mobile changes, authenticated live-role acceptance, full regression and CBA promotion.
+
+
+## Ecosystem-first completion and integration policy — 2026-11-16
+
+The project is not completed by finishing isolated modules in sequence. All active and planned modules must be assessed as one connected Agri-OS. A module may be functionally implemented while its completion remains OPEN until its upstream/downstream contracts and end-to-end journeys pass.
+
+Before closing or materially changing any module, maintain a dependency and compatibility matrix covering: canonical module owner and lifecycle; Registry resources/fields/enums/validation/capabilities; identity/profile/organization and role/scope authorization; consent and privacy purpose; domain data ownership and service/API contracts; transaction boundaries, idempotency and event/outbox behavior; audit/history/provenance/evidence; notifications, messaging, search, media/documents and external integrations; route/menu/feature visibility; migrations and schema compatibility; UI states/accessibility/mobile; and authenticated end-to-end journeys across every affected module.
+
+Implementation order is dependency-driven, not silo-driven. Shared foundations are completed where they unblock several modules; then connected vertical workflows are implemented and tested across all affected domains. Do not declare a module COMPLETE because its own screen/API/tests pass if another module's contract, permissions, data consistency, events, or user journey is still broken. Do not repeatedly polish a working module while known due integration gaps remain elsewhere.
+
+Each work package must identify the impacted modules, shared services, required contract changes, migration impact, regression scope and acceptance evidence before implementation. After changes, run targeted tests for each affected domain plus cross-module integration tests, full relevant regressions, builds, runtime and migration checks. Keep functional, integration, security, operational and production-readiness status separate. Mark external provider-dependent steps as blocked by configuration/provider access rather than falsely complete.
+
+Preserve all existing work and recovery artifacts. No destructive database operation, migration deployment, commit or push without reviewed diffs, verified backup, migration reconciliation and the existing CBA acceptance gates. The root execution checkpoint must record completed work, remaining work, affected modules, blockers, test evidence and next dependency-driven actions. This policy supersedes any interpretation of the older 'one module at a time' wording that would prevent cross-module integration work.
+
+
+The working dependency and cross-module journey map is maintained in docs/ECOSYSTEM-INTEGRATION-MATRIX-2026-11-16.md. Update that matrix whenever a module contract, dependency, data owner or end-to-end workflow changes; it is a required cross-check for module acceptance.

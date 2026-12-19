@@ -18,6 +18,9 @@ describe('AuthorizationService', () => {
     farm: {
       findUnique: jest.fn(),
     },
+    organizationMembership: {
+      findFirst: jest.fn(),
+    },
   } as any;
 
   const farmAccessService = {
@@ -160,6 +163,49 @@ describe('AuthorizationService', () => {
     await expect(service.can(request)).resolves.toBe(false);
 
     expect(farmAccessService.resolveAccess).not.toHaveBeenCalled();
+  });
+
+  it('denies ORGANIZATION permission when organizationId is missing', async () => {
+    permissionService.findForAuthorization.mockResolvedValue([
+      permission(AuthorizationScope.ORGANIZATION),
+    ]);
+
+    await expect(service.can(request)).resolves.toBe(false);
+    expect(prisma.organizationMembership.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('allows ORGANIZATION permission only for active membership in an active organization', async () => {
+    permissionService.findForAuthorization.mockResolvedValue([
+      permission(AuthorizationScope.ORGANIZATION),
+    ]);
+    prisma.organizationMembership.findFirst.mockResolvedValue({ id: 'membership-1' });
+
+    await expect(service.can({
+      ...request,
+      organizationId: 'organization-1',
+    })).resolves.toBe(true);
+
+    expect(prisma.organizationMembership.findFirst).toHaveBeenCalledWith({
+      where: {
+        organizationId: 'organization-1',
+        userId: 'user-1',
+        status: 'ACTIVE',
+        organization: { status: 'ACTIVE' },
+      },
+      select: { id: true },
+    });
+  });
+
+  it('denies ORGANIZATION permission when no active membership exists', async () => {
+    permissionService.findForAuthorization.mockResolvedValue([
+      permission(AuthorizationScope.ORGANIZATION),
+    ]);
+    prisma.organizationMembership.findFirst.mockResolvedValue(null);
+
+    await expect(service.can({
+      ...request,
+      organizationId: 'organization-1',
+    })).resolves.toBe(false);
   });
 
   it('does not allow farmId to satisfy OWN authorization', async () => {

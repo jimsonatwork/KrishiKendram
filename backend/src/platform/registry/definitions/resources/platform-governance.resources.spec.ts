@@ -29,6 +29,23 @@ describe('Platform governance Registry contracts', () => {
     });
   });
 
+
+  it('grants self-service profile UPDATE to registered roles while keeping global UPDATE administrative', () => {
+    const update = userResource.capabilities?.find((capability) => capability.action === AuthorizationAction.UPDATE);
+    expect(update?.scopes).toEqual([AuthorizationScope.GLOBAL, AuthorizationScope.OWN]);
+    expect(update?.roleGrants?.OWN).toEqual(expect.arrayContaining(['FARMER']));
+    expect(update?.roleGrants?.OWN).toHaveLength(Object.keys(require('@prisma/client').UserRole).length);
+  });
+
+  it('grants user activity and history to the owner while retaining global administrative scopes', () => {
+    for (const action of [AuthorizationAction.READ_ACTIVITY, AuthorizationAction.READ_HISTORY]) {
+      const capability = userResource.capabilities?.find((entry) => entry.action === action);
+      expect(capability?.scopes).toEqual([AuthorizationScope.GLOBAL, AuthorizationScope.OWN]);
+      expect(capability?.roleGrants?.OWN).toEqual(expect.arrayContaining(['FARMER']));
+      expect(capability?.roleGrants?.OWN).toHaveLength(Object.keys(require('@prisma/client').UserRole).length);
+    }
+  });
+
   it('declares OWN user READ for the authenticated profile route', () => {
     expect(userResource.capabilities).toContainEqual({
       action: AuthorizationAction.READ,

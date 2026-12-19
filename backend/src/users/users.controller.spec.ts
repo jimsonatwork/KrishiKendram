@@ -3,6 +3,7 @@
 // ============================================================
 
 import { UsersController } from './users.controller';
+import { AuthorizationAction } from '../platform/authorization/authorization.types';
 
 // ============================================================
 // PART 01 END
@@ -21,6 +22,8 @@ describe('UsersController authorization ordering', () => {
 
   const usersService = {
     findById: jest.fn(),
+    getMyPrivacyConsents: jest.fn(),
+    setMyPrivacyConsent: jest.fn(),
     getRecentActivity: jest.fn(),
     getActivity: jest.fn(),
     getHistory: jest.fn(),
@@ -85,6 +88,26 @@ describe('UsersController authorization ordering', () => {
   // PART 02A - READ ROUTES
   // ==========================================================
 
+  it('authorizes privacy consent history against the authenticated owner before reading', async () => {
+    usersService.getMyPrivacyConsents.mockResolvedValue({ current: [], history: [] });
+    await controller.getMyPrivacyConsents({ user });
+    expect(authorization.assertCan).toHaveBeenCalledWith({
+      user, module: 'platform', resource: 'userPrivacyConsentEvent',
+      action: AuthorizationAction.READ, ownerId: user.userId,
+    });
+    expect(usersService.getMyPrivacyConsents).toHaveBeenCalledWith(user.userId);
+  });
+
+  it('authorizes consent decisions as owner-scoped creates', async () => {
+    const dto = { purpose: 'AI_ASSISTANCE', granted: true };
+    await controller.setMyPrivacyConsent(dto as any, { user });
+    expect(authorization.assertCan).toHaveBeenCalledWith({
+      user, module: 'platform', resource: 'userPrivacyConsentEvent',
+      action: AuthorizationAction.CREATE, ownerId: user.userId,
+    });
+    expect(usersService.setMyPrivacyConsent).toHaveBeenCalledWith(user.userId, dto);
+  });
+
   it('authorizes current-user lookup before service access', async () => {
     const events: string[] = [];
 
@@ -105,6 +128,23 @@ describe('UsersController authorization ordering', () => {
       'authorize',
       'service',
     ]);
+  });
+
+  it('authorizes self-service profile updates with owner scope before service access', async () => {
+    await controller.updateMyProfile({ name: 'Updated Name', email: 'attacker@example.com', role: 'ADMIN' } as any, { user });
+
+    expect(authorization.assertCan).toHaveBeenCalledWith({
+      user,
+      module: 'platform',
+      resource: 'user',
+      action: AuthorizationAction.UPDATE,
+      ownerId: user.userId,
+    });
+    expect(usersService.update).toHaveBeenCalledWith(
+      user.userId,
+      { name: 'Updated Name' },
+      user.userId,
+    );
   });
 
   it('authorizes recent activity before service access', async () => {

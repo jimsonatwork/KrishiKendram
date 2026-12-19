@@ -34,10 +34,17 @@ describe('RegistryController', () => {
     expect(controller.getFields({ user: { role: UserRole.SUPER_ADMIN } })).toEqual([{ field: 'name' }]);
   });
 
-  it('protects module status and resource lookup', () => {
-    expect(controller.getModuleStatuses({ user: { role: UserRole.SUPER_ADMIN } })).toEqual([
+  it('exposes only safe module lifecycle status to authenticated non-admin users', () => {
+    expect(controller.getModuleStatuses({ user: { role: UserRole.FARMER } })).toEqual([
       { state: 'ENABLED' },
     ]);
+    expect(lifecycle.getStatus).toHaveBeenCalledWith('farms');
+  });
+
+  it('keeps resource lookup restricted to Super Admin', () => {
+    expect(() => controller.getOne('farm', { user: { role: UserRole.FARMER } })).toThrow(
+      UnauthorizedException,
+    );
     expect(controller.getOne('farm', { user: { role: UserRole.SUPER_ADMIN } })).toEqual({ name: 'farm' });
     expect(() => controller.getOne('missing', { user: { role: UserRole.SUPER_ADMIN } })).toThrow(
       NotFoundException,

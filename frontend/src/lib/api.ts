@@ -371,6 +371,84 @@ export const api = {
       body: JSON.stringify({ token, newPassword }),
     }),
 
+  organizations: (token: string) =>
+    request<Array<{ id: string; role: string; organization: { id: string; name: string; slug: string; description: string | null; type: string; status: string; ownerId: string } }>>('/organizations/mine', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  organization: (organizationId: string, token: string) =>
+    request<{
+      id: string; name: string; slug: string; description: string | null; type: string; status: string; ownerId: string;
+      memberships: Array<{ id: string; userId: string; role: string; status: string; user: { id: string; memberId: string | null; name: string; role: string } }>;
+    }>('/organizations/' + encodeURIComponent(organizationId), {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  createOrganization: (data: { name: string; description?: string; type?: string }, token: string) =>
+    request('/organizations', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify(data),
+    }),
+
+  updateOrganization: (organizationId: string, data: { name?: string; description?: string }, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId), {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify(data),
+    }),
+
+  inviteOrganizationMember: (organizationId: string, data: { email: string; role: string }, token: string) =>
+    request<{ id: string; email: string; role: string; status: string; expiresAt: string; deliveryStatus: string; inviteLink: string }>('/organizations/' + encodeURIComponent(organizationId) + '/invitations', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify(data),
+    }),
+
+  organizationInvitations: (organizationId: string, token: string) =>
+    request<Array<{ id: string; email: string; role: string; status: string; deliveryStatus: string; expiresAt: string; createdAt: string; invitedBy: { id: string; name: string } }>>('/organizations/' + encodeURIComponent(organizationId) + '/invitations', {
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  acceptOrganizationInvitation: (invitationToken: string, token: string) =>
+    request('/organizations/invitations/accept', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ token: invitationToken }),
+    }),
+
+  revokeOrganizationInvitation: (organizationId: string, invitationId: string, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId) + '/invitations/' + encodeURIComponent(invitationId), {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  updateOrganizationMemberRole: (organizationId: string, userId: string, role: string, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId) + '/members/' + encodeURIComponent(userId) + '/role', {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ role }),
+    }),
+
+  removeOrganizationMember: (organizationId: string, userId: string, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId) + '/members/' + encodeURIComponent(userId), {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  leaveOrganization: (organizationId: string, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId) + '/leave', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+    }),
+
+  transferOrganizationOwnership: (organizationId: string, userId: string, token: string) =>
+    request('/organizations/' + encodeURIComponent(organizationId) + '/transfer-ownership', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ userId }),
+    }),
+
   users: (token: string) =>
     request<AdminUser[]>('/users', {
       headers: {
@@ -429,6 +507,41 @@ export const api = {
         },
       },
     ),
+
+  myProfile: (token: string) => request<any>('/users/me', {
+    headers: { Authorization: 'Bearer ' + token },
+  }),
+
+  updateMyProfile: (
+    data: { name?: string; preferredLanguage?: string; preferredInputMethod?: 'VOICE' | 'MANUAL' | 'IMAGE' | 'VIDEO' | 'MIXED' },
+    token: string,
+  ) => request<any>('/users/me/profile', {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+
+  requestMyContactChange: (data: { channel: 'EMAIL' | 'MOBILE'; value: string }, token: string) => request<any>('/users/me/contact-challenges', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
+
+  confirmMyContactChange: (code: string, token: string) => request<any>('/users/me/contact-challenges/confirm', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: code }),
+  }),
+
+  myPrivacyConsents: (token: string) => request<any>('/users/me/privacy-consents', {
+    headers: { Authorization: 'Bearer ' + token },
+  }),
+
+  setMyPrivacyConsent: (data: { purpose: 'AI_ASSISTANCE' | 'CROSS_MODULE_DATA_SHARING' | 'ANALYTICS' | 'PROMOTIONAL_COMMUNICATIONS'; granted: boolean; note?: string }, token: string) => request<any>('/users/me/privacy-consents', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  }),
 
   updateUser: (
     id: string,

@@ -27,6 +27,11 @@ import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 
 import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateMyProfileDto } from './dto/update-my-profile.dto';
+import { SetPrivacyConsentDto } from './dto/set-privacy-consent.dto';
+import { RequestContactChangeDto } from './dto/request-contact-change.dto';
+import { ConfirmContactChangeDto } from './dto/confirm-contact-change.dto';
+import { ContactChangeService } from './contact-change.service';
 
 import { BulkDeleteUsersDto } from './dto/bulk-delete-users.dto';
 
@@ -46,6 +51,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly authorizationService: AuthorizationService,
+    private readonly contactChangeService: ContactChangeService,
   ) {}
 
   // ==========================================================
@@ -63,6 +69,73 @@ export class UsersController {
     });
 
     return this.usersService.findById(req.user.userId);
+  }
+
+  @Get('me/privacy-consents')
+  async getMyPrivacyConsents(@Req() req: any) {
+    await this.authorizationService.assertCan({
+      user: req.user,
+      module: 'platform',
+      resource: 'userPrivacyConsentEvent',
+      action: AuthorizationAction.READ,
+      ownerId: req.user.userId,
+    });
+    return this.usersService.getMyPrivacyConsents(req.user.userId);
+  }
+
+  @Post('me/privacy-consents')
+  async setMyPrivacyConsent(@Body() dto: SetPrivacyConsentDto, @Req() req: any) {
+    await this.authorizationService.assertCan({
+      user: req.user,
+      module: 'platform',
+      resource: 'userPrivacyConsentEvent',
+      action: AuthorizationAction.CREATE,
+      ownerId: req.user.userId,
+    });
+    return this.usersService.setMyPrivacyConsent(req.user.userId, dto);
+  }
+
+  @Post('me/contact-challenges')
+  async requestContactChange(@Body() dto: RequestContactChangeDto, @Req() req: any) {
+    await this.authorizationService.assertCan({
+      user: req.user,
+      module: 'platform',
+      resource: 'user',
+      action: AuthorizationAction.UPDATE,
+      ownerId: req.user.userId,
+    });
+    return this.contactChangeService.request(req.user.userId, dto.channel, dto.value, req.ip);
+  }
+
+  @Post('me/contact-challenges/confirm')
+  async confirmContactChange(@Body() dto: ConfirmContactChangeDto, @Req() req: any) {
+    await this.authorizationService.assertCan({
+      user: req.user,
+      module: 'platform',
+      resource: 'user',
+      action: AuthorizationAction.UPDATE,
+      ownerId: req.user.userId,
+    });
+    return this.contactChangeService.confirm(req.user.userId, dto.token, req.ip);
+  }
+
+  @Patch('me/profile')
+  async updateMyProfile(@Body() dto: UpdateMyProfileDto, @Req() req: any) {
+    await this.authorizationService.assertCan({
+      user: req.user,
+      module: 'platform',
+      resource: 'user',
+      action: AuthorizationAction.UPDATE,
+      ownerId: req.user.userId,
+    });
+
+    // Copy only explicitly permitted fields. This remains safe even if a
+    // caller sends extra JSON properties and the global pipe is misconfigured.
+    const profileUpdate: UpdateUserDto = {};
+    if (dto.name !== undefined) profileUpdate.name = dto.name;
+    if (dto.preferredLanguage !== undefined) profileUpdate.preferredLanguage = dto.preferredLanguage;
+    if (dto.preferredInputMethod !== undefined) profileUpdate.preferredInputMethod = dto.preferredInputMethod;
+    return this.usersService.update(req.user.userId, profileUpdate, req.user.userId);
   }
 
   // ==========================================================
@@ -107,6 +180,7 @@ export class UsersController {
       module: 'platform',
       resource: 'user',
       action: AuthorizationAction.READ_ACTIVITY,
+      ownerId: id,
     });
 
     return this.usersService.getActivity(id, query.limit ?? 50);
@@ -141,6 +215,7 @@ export class UsersController {
       module: 'platform',
       resource: 'user',
       action: AuthorizationAction.READ_HISTORY,
+      ownerId: id,
     })
 
     return this.usersService.getRelationshipHistory(
@@ -160,6 +235,7 @@ export class UsersController {
       module: 'platform',
       resource: 'user',
       action: AuthorizationAction.READ_HISTORY,
+      ownerId: id,
     });
 
     return this.usersService.getHistory(id, query.limit ?? 10);

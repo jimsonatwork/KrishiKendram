@@ -20,6 +20,8 @@ const permissionService = new PermissionService(prisma, registry);
 
 const RESOURCE_CAPABILITY_ACTIONS: AuthorizationAction[] = [
   AuthorizationAction.READ,
+  AuthorizationAction.READ_ACTIVITY,
+  AuthorizationAction.READ_HISTORY,
   AuthorizationAction.CREATE,
   AuthorizationAction.UPDATE,
   AuthorizationAction.DELETE,

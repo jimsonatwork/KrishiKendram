@@ -813,14 +813,14 @@ The independent God Configuration approval request and Super Admin approval-deci
 - [x] Live authenticated Super Admin API acceptance: session list/current marker, single-session revoke, revoke-others, current-session preservation and post-revocation HTTP 401. Three synthetic test sessions were used and all were revoked; no existing user session was changed.
 - [x] Security & Sessions browser E2E: 2/2 passed (active device listing, single-device revoke, revoke-others and current-device preservation).
 - [~] Account recovery code/database/UI complete; 5/5 focused tests, backend/frontend builds and API smoke passed. Live SMTP delivery remains blocked until SMTP_HOST, EMAIL_FROM and APP_BASE_URL are configured and verified. Do not expose recovery tokens in API responses or logs.
-- [ ] Organization lifecycle: organization records, membership/roles, invitation/acceptance, ownership transfer and audit/history boundaries.
+- [x] Organization lifecycle: organization records, membership/roles, invitation/acceptance, ownership transfer and audit/history boundaries. Migration applied; 45 focused tests passed; backend/frontend builds and live route checks passed. SMTP invitation email is optional; secure manual share-link fallback is available.
 - [ ] User profile lifecycle: verified contact changes, consent, field-policy/Registry parity and authenticated self-service acceptance.
 - [ ] Full Gate 2 regression, frontend E2E, CBA C→B→A promotion and remote hash verification.
 
 ### Next implementation order
 1. Configure and verify SMTP delivery when credentials are available; do not block implementation of the remaining Gate 2 modules on this external dependency.
-2. Implement organization membership/invitation lifecycle.
-3. Implement user profile/contact verification/consent lifecycle.
+2. Implement user profile/contact verification/consent lifecycle.
+3. Close Gate 2 regression and promotion checks.
 4. Continue domain sequence: Farm Assets → Farm Records → Livestock → Crops → AI Intake → Marketplace/Shop → Inventory/Finance → remaining platform modules.
 5. Keep external payment provider, merchant onboarding, legal/tax review and production object-storage as explicitly gated external dependencies; do not represent sandbox flows as real money movement.
 
@@ -837,3 +837,28 @@ The independent God Configuration approval request and Super Admin approval-deci
 - 44-ref full-history bundle and SHA256 verified at D:\KrishiKendram\08-Recovery-Backup\2026-11-15-auth-sessions\repo\krishikendram-gate2-recovery-20261115.bundle.
 - API restart and health check succeeded; request and invalid-token smoke responses matched expected behavior.
 - Canonical main intentionally unchanged; Gate 2 remains open for SMTP delivery acceptance, organization lifecycle and user-profile lifecycle.
+
+
+## Module availability audit — 2026-11-15 22:30 IST
+- Created `docs/MODULE-AVAILABILITY-AUDIT-2026-11-15.md` with a route/workspace-to-Registry ownership inventory and planned-not-yet-available workspaces.
+- Eight top-level Registry modules currently own the existing resources; child workspaces inherit owners. Farm Assets and Farm Records remain embedded in Farms; Crops is a separate page but its Registry resources belong to Farms; Shop is a separate shopper page owned by Marketplace.
+- Hard-coded frontend routes/navigation and the canonical module lifecycle registry are separate. Consistent persisted lifecycle-driven menu/direct-route behavior and server-side enforcement for disabled modules remain to be proven and are now explicit acceptance tasks.
+- Do not create placeholder pages for Search, Documents/Media, broad Collaboration, External Integrations, Additional Agri Domains or Knowledge/Education. Implement each as a real vertical slice when its dependency-ordered work package is reached.
+- Active package remains Gate 2. Availability cross-check is mandatory for all later module completion gates.
+
+
+## Route-to-Registry lifecycle visibility — 2026-11-15 22:40 IST
+- Added `moduleId` ownership to every authenticated `APP_ROUTES` entry, including System Control and Validation Policy. Child workspaces resolve to canonical owners; added `routesWithoutModuleOwner()` and `routesForModule()` helpers.
+- PortalLayout fetches the safe module status list and labels disabled/deprecated workspaces. A disabled module remains readable through its existing page and displays a warning that new changes are blocked; this respects the platform's preserve-read/history policy.
+- `GET /registry/modules/status` is now available to authenticated users under the controller-level JwtAuthGuard because the lifecycle state is non-sensitive navigation metadata. Full Registry definitions, fields and governance operations remain Super Admin-only.
+- Backend focused regression: 5 suites / 96 tests passed, including authenticated Farmer lifecycle-status access, Super Admin-only resource lookup, user profile owner-scoping, AuthorizationService and lifecycle dependencies. Backend Nest build exit 0. Frontend TypeScript project check exit 0; Vite production build remains in progress at this checkpoint.
+- Backend AuthorizationService already enforces disabled-module mutation denial while preserving READ, READ_ACTIVITY and READ_HISTORY. This was verified in the current source; keep the server policy authoritative.
+- No commit/push or main promotion. Await final Vite build, browser acceptance and full regressions before any CBA release.
+
+
+## Module availability + profile acceptance — 2026-11-15 22:50 IST
+- Frontend TypeScript project check: exit 0; Vite production build: exit 0 (final bundle 493.41 kB minified / 156.51 kB gzip; existing non-fatal chunk-size advisory remains).
+- Backend focused regression: 5 suites / 96 tests passed; backend Nest production build: exit 0.
+- New serial Playwright acceptance: 2/2 passed. `module-availability.spec.ts` proves an authenticated Farmer sees the disabled module indicator/banner and can still read an existing farm. `profile-lifecycle.spec.ts` proves the user can save/reload only display name/language/input-method and that email/role are not sent in the self-service payload.
+- `git diff --check`: passed. No commit/push or CBA promotion; Gate 2 remains open.
+- Next Gate 2 increments: explicit platform-wide user privacy consent (purpose-scoped append-only grant/revoke/history) and verified email/mobile change challenges. Keep Marketplace buyer consent and messaging-recipient consent separate. External SMTP/SMS provider configuration remains required for delivery acceptance.

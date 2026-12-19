@@ -31,10 +31,12 @@ import { farmRecordResource } from './farm-record.resource';
 import { farmResource } from './farm.resource';
 import { permissionResource } from './permission.resource';
 import { userResource } from './user.resource';
+import { userPrivacyConsentEventResource } from './user-privacy-consent-event.resource';
 import { moduleLifecycleResource } from './module-lifecycle.resource';
 
 export const RESOURCE_DEFINITIONS: ResourceDefinition[] = [
   userResource,
+  userPrivacyConsentEventResource,
   moduleLifecycleResource,
   permissionResource,
   conversationResource,
@@ -98,6 +100,7 @@ export {
   farmRecordResource,
   farmResource,
   userResource,
+  userPrivacyConsentEventResource,
   moduleLifecycleResource,
   permissionResource,
   conversationResource,

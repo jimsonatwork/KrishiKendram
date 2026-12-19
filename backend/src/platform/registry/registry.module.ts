@@ -10,6 +10,7 @@ import { CredentialArtifactService } from '../../credential-artifact.service';
 import { SystemTruthService } from './system-truth.service';
 
 import { USER_FIELD_DEFINITIONS } from './definitions/fields/user-field-definitions';
+import { PRIVACY_CONSENT_FIELD_DEFINITIONS } from './definitions/fields/privacy-consent-field-definitions';
 import { FARM_FIELD_DEFINITIONS } from './definitions/fields/farm-field-definitions';
 import { CROP_FIELD_DEFINITIONS } from './definitions/fields/crop-field-definitions';
 import { FARM_ASSET_FIELD_DEFINITIONS } from './definitions/fields/farm-asset-field-definitions';
@@ -85,6 +86,10 @@ export class RegistryModule {
     this.registry.registerField(GENERIC_RESOURCE_NAME_FIELD_DEFINITION);
 
     for (const definition of USER_FIELD_DEFINITIONS) {
+      this.registry.registerField(definition);
+    }
+
+    for (const definition of PRIVACY_CONSENT_FIELD_DEFINITIONS) {
       this.registry.registerField(definition);
     }
 

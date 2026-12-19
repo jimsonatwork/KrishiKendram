@@ -77,6 +77,66 @@ export class UsersService {
     private readonly auditService: AuditService,
   ) {}
 
+
+  private readonly privacyConsentPolicyVersions = {
+    AI_ASSISTANCE: '1.0',
+    CROSS_MODULE_DATA_SHARING: '1.0',
+    ANALYTICS: '1.0',
+    PROMOTIONAL_COMMUNICATIONS: '1.0',
+  } as const;
+
+  async getMyPrivacyConsents(userId: string) {
+    const history = await this.prisma.userPrivacyConsentEvent.findMany({
+      where: { userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 200,
+      select: { id: true, purpose: true, decision: true, policyVersion: true, source: true, note: true, actorId: true, createdAt: true },
+    });
+    const latest = new Map<string, (typeof history)[number]>();
+    for (const event of history) if (!latest.has(event.purpose)) latest.set(event.purpose, event);
+    return {
+      current: Object.entries(this.privacyConsentPolicyVersions).map(([purpose, policyVersion]) => {
+        const event = latest.get(purpose);
+        const currentPolicyDecision = event?.policyVersion === policyVersion ? event.decision : 'NOT_SET';
+        return { purpose, policyVersion, granted: currentPolicyDecision === 'GRANTED', decision: currentPolicyDecision, changedAt: event?.createdAt ?? null };
+      }),
+      history,
+    };
+  }
+
+  async setMyPrivacyConsent(userId: string, dto: { purpose: 'AI_ASSISTANCE' | 'CROSS_MODULE_DATA_SHARING' | 'ANALYTICS' | 'PROMOTIONAL_COMMUNICATIONS'; granted: boolean; note?: string }) {
+    const purposeResult = this.registry.validateResourceField('userPrivacyConsentEvent', 'purpose', dto.purpose);
+    if (!purposeResult.valid) throw new BadRequestException(purposeResult.errors);
+    const policyVersion = this.privacyConsentPolicyVersions[dto.purpose];
+    if (!policyVersion) throw new BadRequestException('Unsupported privacy consent purpose');
+    const decision = dto.granted ? 'GRANTED' : 'REVOKED';
+    const decisionResult = this.registry.validateResourceField('userPrivacyConsentEvent', 'decision', decision);
+    if (!decisionResult.valid) throw new BadRequestException(decisionResult.errors);
+    if (dto.note !== undefined) {
+      const noteResult = this.registry.validateResourceField('userPrivacyConsentEvent', 'note', dto.note);
+      if (!noteResult.valid) throw new BadRequestException(noteResult.errors);
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.userPrivacyConsentEvent.findFirst({
+        where: { userId, purpose: dto.purpose },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      if (current?.decision === decision && current.policyVersion === policyVersion) return { changed: false, event: current };
+      const event = await tx.userPrivacyConsentEvent.create({
+        data: { userId, actorId: userId, purpose: dto.purpose, decision, policyVersion, source: 'SELF_SERVICE', note: dto.note?.trim() || null },
+      });
+      await this.auditService.createInTransaction(tx, {
+        actorId: userId,
+        action: decision === 'GRANTED' ? 'USER_PRIVACY_CONSENT_GRANTED' : 'USER_PRIVACY_CONSENT_REVOKED',
+        resourceType: 'UserPrivacyConsentEvent',
+        resourceId: event.id,
+        description: 'User changed a platform privacy preference',
+        metadata: { purpose: dto.purpose, decision, policyVersion, source: 'SELF_SERVICE' },
+      });
+      return { changed: true, event };
+    });
+  }
+
   private async assertActiveSuperAdmin(
     tx: Prisma.TransactionClient,
     actorId: string | undefined,

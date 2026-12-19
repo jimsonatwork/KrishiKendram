@@ -1,3 +1,5 @@
+import { UserRole } from '@prisma/client';
+
 import {
   AuthorizationAction,
   AuthorizationScope,
@@ -86,7 +88,8 @@ export const userResource: ResourceDefinition = {
     },
     {
       action: AuthorizationAction.UPDATE,
-      scopes: [AuthorizationScope.GLOBAL],
+      scopes: [AuthorizationScope.GLOBAL, AuthorizationScope.OWN],
+      roleGrants: { [AuthorizationScope.OWN]: Object.values(UserRole) },
     },
     {
       action: AuthorizationAction.DELETE,
@@ -94,11 +97,13 @@ export const userResource: ResourceDefinition = {
     },
     {
       action: AuthorizationAction.READ_ACTIVITY,
-      scopes: [AuthorizationScope.GLOBAL],
+      scopes: [AuthorizationScope.GLOBAL, AuthorizationScope.OWN],
+      roleGrants: { [AuthorizationScope.OWN]: Object.values(UserRole) },
     },
     {
       action: AuthorizationAction.READ_HISTORY,
-      scopes: [AuthorizationScope.GLOBAL],
+      scopes: [AuthorizationScope.GLOBAL, AuthorizationScope.OWN],
+      roleGrants: { [AuthorizationScope.OWN]: Object.values(UserRole) },
     },
     {
       action: AuthorizationAction.RESTORE,
@@ -111,6 +116,8 @@ export const userResource: ResourceDefinition = {
     'CREATE',
     'UPDATE',
     'DELETE',
+    'READ_ACTIVITY',
+    'READ_HISTORY',
   ],
 
   scopes: [

@@ -30,6 +30,7 @@ import { FinanceModule } from './finance/finance.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ReportsModule } from './reports/reports.module';
 import { AiModule } from './ai/ai.module';
+import { OrganizationsModule } from './organizations/organizations.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { AiModule } from './ai/ai.module';
     HealthModule,
     UsersModule,
     AuthModule,
+    OrganizationsModule,
 	    FarmsModule,
 		PlatformModule,
 		IntakeModule,

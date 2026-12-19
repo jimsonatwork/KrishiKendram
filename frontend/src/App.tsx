@@ -87,7 +87,9 @@ const ShoppingPage = lazy(() => import('@/pages/marketplace/ShoppingPage').then(
 const ReportsPage = lazy(() => import('@/pages/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })))
 const NotificationsPage = lazy(() => import('@/pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })))
 const SessionsPage = lazy(() => import('@/pages/security/SessionsPage').then((m) => ({ default: m.SessionsPage })))
+const ProfilePage = lazy(() => import('@/pages/account/ProfilePage').then((m) => ({ default: m.ProfilePage })))
 const PasswordRecoveryPage = lazy(() => import('@/pages/PasswordRecoveryPage'))
+const OrganizationsPage = lazy(() => import('@/pages/organizations/OrganizationsPage').then((m) => ({ default: m.OrganizationsPage })))
 const ActivitiesPage = lazy(() => import('@/pages/activity/ActivitiesPage').then((m) => ({ default: m.ActivitiesPage })))
 const HistoryPage = lazy(() => import('@/pages/activity/HistoryPage').then((m) => ({ default: m.HistoryPage })))
 const AIIntakePage = lazy(() => import('@/pages/intake/AIIntakePage').then((m) => ({ default: m.AIIntakePage })))
@@ -901,6 +903,25 @@ function PortalLayout({
   const location = useLocation()
   const currentRoute = routeForPath(location.pathname)
   const { logout } = useAuthStore()
+  const accessToken = useAuthStore((state) => state.accessToken)
+  const [moduleStatuses, setModuleStatuses] = useState<Record<string, { lifecycle: string; operational: boolean; unavailableDependencies: string[] }>>({})
+
+  useEffect(() => {
+    if (!accessToken) { setModuleStatuses({}); return }
+    let active = true
+    platformRegistry.moduleStatuses(accessToken)
+      .then((statuses) => {
+        if (active) setModuleStatuses(Object.fromEntries(statuses.map((status) => [status.moduleId, status])))
+      })
+      .catch(() => { if (active) setModuleStatuses({}) })
+    return () => { active = false }
+  }, [accessToken])
+
+  const moduleStatusForPath = (path: string) => {
+    const moduleId = routeForPath(path)?.moduleId
+    return moduleId ? moduleStatuses[moduleId] : undefined
+  }
+  const currentModuleStatus = currentRoute?.moduleId ? moduleStatuses[currentRoute.moduleId] : undefined
 
   const [mobileOpen, setMobileOpen] =
     useState(false)
@@ -998,6 +1019,16 @@ function PortalLayout({
               href: '/app/security/sessions',
               icon: <ShieldCheck />,
             },
+            {
+              label: 'Organizations',
+              href: '/app/organizations',
+              icon: <Users />,
+            },
+            {
+              label: 'My Profile',
+              href: '/app/profile',
+              icon: <CircleUserRound />,
+            },
           ]
         : [
             {
@@ -1070,6 +1101,16 @@ function PortalLayout({
               href: '/app/security/sessions',
               icon: <ShieldCheck />,
             },
+            {
+              label: 'Organizations',
+              href: '/app/organizations',
+              icon: <Users />,
+            },
+            {
+              label: 'My Profile',
+              href: '/app/profile',
+              icon: <CircleUserRound />,
+            },
             ...(user.role === 'ADMIN' ? [
               {
                 label: 'Modules',
@@ -1116,6 +1157,10 @@ function PortalLayout({
     content = <NotificationsPage />
   } else if (location.pathname === '/app/security/sessions') {
     content = <SessionsPage />
+  } else if (location.pathname === '/app/profile') {
+    content = <ProfilePage />
+  } else if (location.pathname.startsWith('/app/organizations')) {
+    content = <OrganizationsPage />
   } else if (location.pathname === '/app/livestock') {
     content = <LivestockPage />
   } else if (location.pathname === '/app/marketplace') {
@@ -1227,8 +1272,8 @@ function PortalLayout({
               onClick={() =>
                 setMobileOpen(false)
               }
-              title={sidebarCollapsed ? item.label : undefined}
-              aria-label={item.label}
+              title={sidebarCollapsed ? `${item.label}${moduleStatusForPath(item.href)?.operational === false ? ' (module disabled)' : ''}` : undefined}
+              aria-label={`${item.label}${moduleStatusForPath(item.href)?.operational === false ? ', module disabled' : moduleStatusForPath(item.href)?.lifecycle === 'DEPRECATED' ? ', deprecated module' : ''}`}
               className={({ isActive }) =>
                 `flex items-center rounded-xl text-sm font-medium transition ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'gap-3 px-3 py-2.5'} ${
                   isActive
@@ -1242,6 +1287,8 @@ function PortalLayout({
               </span>
 
               {!sidebarCollapsed && item.label}
+              {!sidebarCollapsed && moduleStatusForPath(item.href)?.operational === false && <span className="ml-auto rounded-md border px-1.5 py-0.5 text-[10px] font-medium">Disabled</span>}
+              {!sidebarCollapsed && moduleStatusForPath(item.href)?.lifecycle === 'DEPRECATED' && <span className="ml-auto rounded-md border px-1.5 py-0.5 text-[10px] font-medium">Legacy</span>}
 
               {!sidebarCollapsed && <ChevronRight className="ml-auto size-4 opacity-40" />}
             </NavLink>
@@ -1329,6 +1376,7 @@ function PortalLayout({
         </header>
 
         <main className="kk-main mx-auto max-w-[1600px] p-4 md:p-8">
+          {currentModuleStatus?.operational === false && <div role="status" className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-sm"><strong>{currentRoute?.label ?? 'This workspace'} is disabled.</strong> New changes are blocked by platform policy. Existing records and permitted history remain available for review.</div>}
           <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-muted-foreground">Loading workspace...</div>}>
             {content}
           </Suspense>

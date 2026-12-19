@@ -1335,6 +1335,7 @@ function FarmCard({
       <button
         type="button"
         onClick={onSelect}
+        aria-pressed={selected}
         className="block w-full text-left"
       >
         <div className="flex items-start justify-between gap-4">
@@ -1545,21 +1546,29 @@ export function FarmsPage() {
     setError('')
 
     try {
-      const [farmData, cropData] = await Promise.all([
+      const [farmData, cropResult] = await Promise.all([
         showArchived ? api.archivedFarms(token) : api.farms(token),
-        api.crops(token),
+        api.crops(token)
+          .then((data) => ({ data, error: '' }))
+          .catch((err: unknown) => ({
+            data: [] as CropSummary[],
+            error: err instanceof Error ? err.message : 'Crop data could not be loaded.',
+          })),
       ])
 
       const nextFarms = Array.isArray(farmData)
         ? (farmData as Farm[])
         : []
 
-      const nextCrops = Array.isArray(cropData)
-        ? (cropData as CropSummary[])
+      const nextCrops = Array.isArray(cropResult.data)
+        ? (cropResult.data as CropSummary[])
         : []
 
       setFarms(nextFarms)
       setCrops(nextCrops)
+      if (cropResult.error) {
+        setError('Farm data loaded, but crop details are unavailable: ' + cropResult.error)
+      }
 
       const requestedFarmId =
         new URLSearchParams(window.location.search).get(
@@ -1598,6 +1607,23 @@ export function FarmsPage() {
 
   useEffect(() => { void loadFarms() }, [loadFarms])
   useLiveRefresh(loadFarms, { enabled: Boolean(token) && liveRefreshEnabled, intervalMs: liveRefreshIntervalMs })
+
+  useEffect(() => {
+    if (loading) return
+
+    const url = new URL(window.location.href)
+    if (selectedFarmId) {
+      url.searchParams.set('farmId', selectedFarmId)
+    } else {
+      url.searchParams.delete('farmId')
+    }
+
+    window.history.replaceState(
+      window.history.state,
+      '',
+      url.pathname + url.search + url.hash,
+    )
+  }, [loading, selectedFarmId])
 
   const selectedFarm = useMemo(
     () => farms.find((farm) => farm.id === selectedFarmId) || null,

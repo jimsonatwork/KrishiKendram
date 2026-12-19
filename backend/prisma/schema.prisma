@@ -283,6 +283,7 @@ model User {
   notifications                 Notification[]
   messagingConnections          MessagingProviderConnection[]
   messagingRecipientConsents    MessagingRecipientConsent[]
+  privacyConsentEvents          UserPrivacyConsentEvent[]
   livestockRecordsCreated       LivestockRecord[]             @relation("LivestockRecordCreator")
   auditEvents                   AuditEvent[]                  @relation("AuditActor")
 
@@ -321,6 +322,12 @@ model User {
   godConfigurationApprovalDecisions GodConfigurationApproval[]  @relation("GodConfigurationApprovalApprover")
   authSessions                      AuthSession[]
   passwordRecoveryChallenges       PasswordRecoveryChallenge[]
+  contactChangeChallenges          ContactChangeChallenge[]
+  organizationsOwned                Organization[]                 @relation("OrganizationOwner")
+  organizationMemberships           OrganizationMembership[]       @relation("OrganizationMember")
+  organizationMembershipsInvited    OrganizationMembership[]       @relation("OrganizationMembershipInviter")
+  organizationInvitationsSent       OrganizationInvitation[]        @relation("OrganizationInvitationSender")
+  organizationInvitationsAccepted   OrganizationInvitation[]        @relation("OrganizationInvitationAccepter")
 }
 
 model AuthSession {
@@ -338,6 +345,27 @@ model AuthSession {
 
   @@index([userId, revokedAt, expiresAt])
   @@index([expiresAt])
+}
+
+model ContactChangeChallenge {
+  id              String    @id @default(cuid())
+  userId          String
+  channel         String
+  targetHash      String
+  targetCiphertext String
+  tokenHash       String    @unique
+  requestIpHash   String?
+  deliveryStatus  String    @default("PENDING")
+  createdAt       DateTime  @default(now())
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  failedAttempts  Int       @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, channel, createdAt])
+  @@index([userId, consumedAt, expiresAt])
+  @@index([targetHash, channel, createdAt])
 }
 
 model PasswordRecoveryChallenge {
@@ -2064,4 +2092,120 @@ model MarketplaceListingViewEvent {
   listing     MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
   @@index([listingId, viewedAt])
+}
+
+
+// ============================================================
+// ORGANIZATION AND MEMBERSHIP LIFECYCLE
+// ============================================================
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MANAGER
+  MEMBER
+  VIEWER
+}
+
+enum OrganizationMembershipStatus {
+  ACTIVE
+  SUSPENDED
+  LEFT
+  REMOVED
+}
+
+enum OrganizationInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+model Organization {
+  id          String             @id @default(cuid())
+  name        String
+  slug        String             @unique
+  description String?
+  type        String             @default("GENERAL")
+  status      OrganizationStatus @default(ACTIVE)
+  ownerId     String
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  owner       User                       @relation("OrganizationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  memberships OrganizationMembership[]
+  invitations OrganizationInvitation[]
+
+  @@index([ownerId, status])
+  @@index([status, createdAt])
+}
+
+model OrganizationMembership {
+  id             String                       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrganizationRole             @default(MEMBER)
+  status         OrganizationMembershipStatus @default(ACTIVE)
+  invitedById    String?
+  joinedAt       DateTime                     @default(now())
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation("OrganizationMember", fields: [userId], references: [id], onDelete: Restrict)
+  invitedBy    User?        @relation("OrganizationMembershipInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+  @@index([organizationId, role, status])
+}
+
+model OrganizationInvitation {
+  id             String                       @id @default(cuid())
+  organizationId String
+  email          String
+  role           OrganizationRole             @default(MEMBER)
+  tokenHash      String                       @unique
+  status         OrganizationInvitationStatus @default(PENDING)
+  deliveryStatus String                       @default("PENDING")
+  invitedById    String
+  acceptedById   String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invitedBy    User         @relation("OrganizationInvitationSender", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedBy   User?        @relation("OrganizationInvitationAccepter", fields: [acceptedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, expiresAt])
+  @@index([email, status, expiresAt])
+  @@index([invitedById, createdAt])
+}
+
+// Append-only platform privacy consent history. Each grant or revocation is a new event.
+model UserPrivacyConsentEvent {
+  id            String   @id @default(cuid())
+  userId        String
+  actorId       String
+  purpose       String
+  decision      String
+  policyVersion String
+  source        String   @default("SELF_SERVICE")
+  note          String?
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, purpose, createdAt])
+  @@index([actorId, createdAt])
+  @@index([purpose, decision, createdAt])
 }

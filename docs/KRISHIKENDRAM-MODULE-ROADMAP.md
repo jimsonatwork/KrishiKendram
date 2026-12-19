@@ -479,3 +479,54 @@ Current codebase regression: backend 79/79 suites and 777/777 tests passed; fron
 - Focused tests: 5/5 passed. Backend build: passed. Frontend production build: passed.
 - Live API smoke: recovery request returned generic 201; invalid/expired reset token returned generic 400.
 - External dependency: active backend environment has no SMTP_HOST, EMAIL_FROM or APP_BASE_URL. Actual delivery remains pending configuration and end-to-end mail verification. Gate 2 remains open.
+
+
+### Gate 2 organization lifecycle — 2026-11-15
+- [x] Organization persistence, multi-organization membership, roles, invitation lifecycle, membership lifecycle, ownership transfer, audit trail and UI delivered.
+- [x] ORGANIZATION authorization scope now requires an active membership in an active organization and does not bypass central permission policy.
+- Verification: 45/45 focused backend tests passed; backend build passed; frontend production build passed; live API health 200; protected organization endpoints return 401 without a token; UI route returns 200.
+- SMTP is not configured. Invitations remain usable through a secure, authorized share-link fallback; email delivery is an optional deployment configuration.
+- Known migration tooling constraint: migrate dev shadow database fails on an earlier duplicate AuthorityTier type. The organization migration was validated and applied through migrate deploy after a verified pg_dump backup.
+
+
+## Gate 2 self-service profile API increment — 2026-11-15 22:17 IST
+- Added owner-scoped `PATCH /users/me/profile` with a narrow DTO for display name, preferred language and preferred input method only.
+- The endpoint reuses UsersService Registry validation, user history and audit behavior. Contact identifiers, role/status, verification flags and admin-controlled profile completion are excluded.
+- Focused backend regression: Users service, Users controller and Authorization service — 3 suites / 75 tests passed.
+- Backend and frontend production builds were started; confirm final exit markers before recording them as passed.
+- Gate 2 remains OPEN: self-service profile UI/browser acceptance, verified email/mobile change challenges, explicit user privacy/consent lifecycle, authenticated real-role acceptance, full regression and CBA C→B→A promotion.
+- SMTP email delivery and SMS delivery remain external configuration/provider dependencies. Unverified contact values must never replace active login identifiers.
+
+- Follow-up UI increment: added authenticated `/app/profile` My Profile page and navigation for Admin and standard authenticated users. The page reads `/users/me`, displays current contact identifiers as read-only and saves only name/language/input-method preferences. Verified email/mobile change and privacy-consent UI remain open.
+
+
+## Module availability audit — 2026-11-15 22:30 IST
+- Added `docs/MODULE-AVAILABILITY-AUDIT-2026-11-15.md` to distinguish top-level Registry modules from child workspaces and planned capabilities.
+- Current Registry lifecycle controls eight top-level modules: Platform, Farms, Livestock, Marketplace, Inventory, Finance, Notifications and Reports & Analytics. Existing child workspaces (Crops, Shop, Farm Assets/Records, Profile, Organizations, Sessions, AI Intake, Activities and History) inherit their owning module; do not create duplicate lifecycle identities for embedded submodules.
+- Existing user-facing pages are exposed for Farms, Crops, Livestock, Inventory, Finance, Marketplace, Shop, Reports, Notifications, AI Intake, Organizations, Profile, Security & Sessions, Activities and History. Farm Assets and Farm Records are embedded within FarmsPage.
+- Shared Search, Documents/Media, broad Messaging/Collaboration, External Integrations/Events, Additional Agri Domains and Knowledge/Education do not yet have complete user-facing workspaces. Do not add empty placeholder navigation items.
+- Availability gate added: route-to-owner metadata, lifecycle-driven navigation/direct-route behavior, server-side disabled-module enforcement, preserved read/history/data-control operations, dependency and role tests. Current hard-coded route/navigation and canonical lifecycle registry are separate; consistent lifecycle enforcement has not yet been proven.
+- Gate 2 remains the active package. Apply the availability gate to each module before it is declared complete or exposed to users.
+
+
+## Gate 2 profile and availability acceptance — 2026-11-15 22:50 IST
+- Self-service Profile UI and owner-scoped API are implemented. Serial browser tests prove save/reload and ensure only name, language and input method are submitted; email/mobile and role are not mutable through this endpoint.
+- Module route ownership is mapped to Registry IDs. Disabled module UI status is displayed while existing permitted reads/history remain available; server authorization blocks new mutations.
+- Verification: backend 5 suites / 96 tests; backend build 0; frontend TypeScript/Vite build 0; browser tests 2/2; diff check passed.
+- Gate 2 still open for platform-wide user privacy consent, verified email/mobile changes, authenticated live-role acceptance and full CBA promotion.
+
+
+## Ecosystem-first completion and integration policy — 2026-11-16
+
+The project is not completed by finishing isolated modules in sequence. All active and planned modules must be assessed as one connected Agri-OS. A module may be functionally implemented while its completion remains OPEN until its upstream/downstream contracts and end-to-end journeys pass.
+
+Before closing or materially changing any module, maintain a dependency and compatibility matrix covering: canonical module owner and lifecycle; Registry resources/fields/enums/validation/capabilities; identity/profile/organization and role/scope authorization; consent and privacy purpose; domain data ownership and service/API contracts; transaction boundaries, idempotency and event/outbox behavior; audit/history/provenance/evidence; notifications, messaging, search, media/documents and external integrations; route/menu/feature visibility; migrations and schema compatibility; UI states/accessibility/mobile; and authenticated end-to-end journeys across every affected module.
+
+Implementation order is dependency-driven, not silo-driven. Shared foundations are completed where they unblock several modules; then connected vertical workflows are implemented and tested across all affected domains. Do not declare a module COMPLETE because its own screen/API/tests pass if another module's contract, permissions, data consistency, events, or user journey is still broken. Do not repeatedly polish a working module while known due integration gaps remain elsewhere.
+
+Each work package must identify the impacted modules, shared services, required contract changes, migration impact, regression scope and acceptance evidence before implementation. After changes, run targeted tests for each affected domain plus cross-module integration tests, full relevant regressions, builds, runtime and migration checks. Keep functional, integration, security, operational and production-readiness status separate. Mark external provider-dependent steps as blocked by configuration/provider access rather than falsely complete.
+
+Preserve all existing work and recovery artifacts. No destructive database operation, migration deployment, commit or push without reviewed diffs, verified backup, migration reconciliation and the existing CBA acceptance gates. The root execution checkpoint must record completed work, remaining work, affected modules, blockers, test evidence and next dependency-driven actions. This policy supersedes any interpretation of the older 'one module at a time' wording that would prevent cross-module integration work.
+
+
+The working dependency and cross-module journey map is maintained in docs/ECOSYSTEM-INTEGRATION-MATRIX-2026-11-16.md. Update that matrix whenever a module contract, dependency, data owner or end-to-end workflow changes; it is a required cross-check for module acceptance.

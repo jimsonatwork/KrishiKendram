@@ -112,8 +112,10 @@ export class RegistryController {
   }
 
   @Get('modules/status')
-  getModuleStatuses(@Req() request: { user?: { role?: UserRole } }) {
-    this.assertSuperAdmin(request);
+  getModuleStatuses(_request: { user?: { role?: UserRole } }) {
+    // Lifecycle status is non-sensitive routing metadata. The controller-level
+    // JwtAuthGuard still requires a signed-in user; module/resource definitions
+    // and governance controls remain Super Admin-only.
     return this.registry.getAllModules().map((module) =>
       this.lifecycle.getStatus(module.id),
     );

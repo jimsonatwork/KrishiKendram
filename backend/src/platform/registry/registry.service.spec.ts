@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import { FieldValidationService } from './field-validation.service';
 import { RegistryService } from './registry.service';
 
@@ -1005,6 +1006,16 @@ describe('RegistryService - platform coverage invariants', () => {
     expect(modules.get('finance')?.parentId).toBeUndefined();
     for (const module of MODULE_DEFINITIONS) {
       if (module.parentId) expect(modules.has(module.parentId)).toBe(true);
+    }
+  });
+
+  it('grants privacy-consent self-service actions to every role while keeping them owner-scoped', () => {
+    const resource = RESOURCE_DEFINITIONS.find((item) => item.name === 'userPrivacyConsentEvent');
+    expect(resource?.ownerField).toBe('userId');
+    for (const action of ['READ', 'CREATE']) {
+      const capability = resource?.capabilities?.find((item) => item.action === action);
+      expect(capability?.scopes).toEqual(['OWN']);
+      expect(capability?.roleGrants?.OWN).toEqual(Object.values(UserRole));
     }
   });
 

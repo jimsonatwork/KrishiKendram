@@ -60,6 +60,7 @@ export interface AuthorizationRequest
 
   ownerId?: string;
   farmId?: string;
+  organizationId?: string;
 }
 
 export interface AuthorizationDecision {
@@ -341,8 +342,10 @@ export class AuthorizationService {
       case AuthorizationScope.FARM:
         return this.matchesFarmContext(request);
 
-      case AuthorizationScope.ASSIGNED:
       case AuthorizationScope.ORGANIZATION:
+        return this.matchesOrganizationContext(request);
+
+      case AuthorizationScope.ASSIGNED:
       case AuthorizationScope.SHARED:
       case AuthorizationScope.PUBLIC:
         return { matched: false };
@@ -396,6 +399,29 @@ export class AuthorizationService {
       matched: true,
       farmAccess: farmAccessContext,
     };
+  }
+
+  /**
+   * ORGANIZATION scope is granted only by an active membership in an
+   * active organization. Organization membership roles never bypass the
+   * central permission decision above.
+   */
+  private async matchesOrganizationContext(
+    request: AuthorizationRequest,
+  ): Promise<{ matched: boolean }> {
+    if (!request.organizationId) return { matched: false };
+
+    const membership = await this.prisma.organizationMembership.findFirst({
+      where: {
+        organizationId: request.organizationId,
+        userId: request.user.userId,
+        status: 'ACTIVE',
+        organization: { status: 'ACTIVE' },
+      },
+      select: { id: true },
+    });
+
+    return { matched: Boolean(membership) };
   }
 
   private grantMatches(
