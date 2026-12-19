@@ -99,6 +99,18 @@ describe('FarmAssetLeaseService', () => {
     }));
   });
 
+  it('rejects an invalid effective date before opening a lease transaction', async () => {
+    const service = new FarmAssetLeaseService(prisma, authorization, relationships, audit);
+
+    await expect(service.leaseAsset(
+      'farm-1', 'asset-1',
+      { destinationUserId: 'lessee-1', effectiveAt: 'not-a-date', validUntil: '2027-09-27T00:00:00Z' },
+      'owner-1', 'FARMER' as any,
+    )).rejects.toThrow('Lease effectiveAt is invalid.');
+
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid lease window before opening a transaction', async () => {
     const service = new FarmAssetLeaseService(prisma, authorization, relationships, audit);
 

@@ -93,5 +93,13 @@ export const MARKETPLACE_FIELD_DEFINITIONS: readonly FieldDefinition[] = [
   { name: 'marketplaceRFQResponseUnitPrice', type: 'number', description: 'Seller unit price quotation.', validation: { required: true, min: 0 }, overrideMode: 'FIXED' },
   { name: 'marketplaceRFQResponseQuantity', type: 'number', description: 'Quantity seller can supply against RFQ.', validation: { required: true, min: 0.000001 }, overrideMode: 'FIXED' },
   text('marketplaceRFQResponseNote', 2000),
+  { name: 'marketplaceReviewRating', type: 'number', description: 'Verified-transaction Marketplace review rating.', validation: { required: true, min: 1, max: 5 }, overrideMode: 'FIXED' },
+  text('marketplaceReviewComment', 2000),
+  { name: 'marketplaceReviewStatus', type: 'enum', description: 'Marketplace review moderation lifecycle.', validation: { required: true, enumValues: ['PENDING', 'PUBLISHED', 'HIDDEN', 'REJECTED'] }, overrideMode: 'FIXED' },
+  text('marketplaceReviewSellerResponse', 2000),
+  { name: 'marketplaceRefundAmount', type: 'number', description: 'Sandbox refund amount requested against a captured payment.', validation: { required: true, min: 0.01 }, overrideMode: 'FIXED' },
+  text('marketplaceRefundReason', 1000),
+  { name: 'marketplaceRefundStatus', type: 'enum', description: 'Sandbox refund request lifecycle.', validation: { required: true, enumValues: ['REQUESTED', 'SUCCEEDED', 'FAILED'] }, overrideMode: 'FIXED' },
+  { name: 'marketplaceChargebackAmount', type: 'number', description: 'Sandbox chargeback amount against a captured payment.', validation: { required: true, min: 0.01 }, overrideMode: 'FIXED' },
 
 ];

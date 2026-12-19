@@ -6,6 +6,7 @@ import {
   api,
   type PlatformPermission,
   type PlatformPermissionReconciliation,
+  type PlatformRoleGrantReconciliation,
 } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth.store'
 
@@ -23,22 +24,35 @@ export function PermissionsPage() {
   const [reconciliationLoading, setReconciliationLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reconciliationError, setReconciliationError] = useState<string | null>(null)
+  const [reconcileReason, setReconcileReason] = useState('')
+  const [reconciling, setReconciling] = useState(false)
+  const [reconcileMessage, setReconcileMessage] = useState<string | null>(null)
+  const [roleGrantReconciliation, setRoleGrantReconciliation] = useState<PlatformRoleGrantReconciliation | null>(null)
+  const [roleGrantLoading, setRoleGrantLoading] = useState(true)
+  const [roleGrantError, setRoleGrantError] = useState<string | null>(null)
+  const [roleGrantReason, setRoleGrantReason] = useState('')
+  const [roleGrantBusy, setRoleGrantBusy] = useState(false)
+  const [roleGrantMessage, setRoleGrantMessage] = useState<string | null>(null)
 
   const loadPermissions = async () => {
     if (!token) {
       setLoading(false)
       setReconciliationLoading(false)
+      setRoleGrantLoading(false)
       return
     }
 
     setLoading(true)
     setReconciliationLoading(true)
+    setRoleGrantLoading(true)
     setError(null)
     setReconciliationError(null)
+    setRoleGrantError(null)
 
-    const [permissionsResult, reconciliationResult] = await Promise.allSettled([
+    const [permissionsResult, reconciliationResult, roleGrantResult] = await Promise.allSettled([
       api.platformPermissions(token),
       api.platformPermissionReconciliation(token),
+      api.platformRoleGrantReconciliation(token),
     ])
 
     if (permissionsResult.status === 'fulfilled') {
@@ -61,8 +75,15 @@ export function PermissionsPage() {
       )
     }
 
+    if (roleGrantResult.status === 'fulfilled') {
+      setRoleGrantReconciliation(roleGrantResult.value)
+    } else {
+      setRoleGrantError(roleGrantResult.reason instanceof Error ? roleGrantResult.reason.message : 'Unable to reconcile Registry role grants.')
+    }
+
     setLoading(false)
     setReconciliationLoading(false)
+    setRoleGrantLoading(false)
   }
 
   useEffect(() => { void loadPermissions() }, [token])
@@ -74,9 +95,66 @@ export function PermissionsPage() {
       item.resource,
       item.action,
       item.scope,
+      item.registryDeclared ? 'declared' : 'stale inactive',
       ...item.rolePermissions.map((role) => role.role),
     ].some((value) => value?.toLowerCase().includes(q)))
   }, [items, query])
+
+  const reconcileMissingPermissions = async () => {
+    if (!token || reconciling) return
+    const reason = reconcileReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setReconciliationError('Enter a meaningful reconciliation reason (8-500 characters).')
+      return
+    }
+    setReconciling(true)
+    setReconciliationError(null)
+    setReconcileMessage(null)
+    try {
+      const result = await api.platformPermissionReconcileRegistry(token, reason)
+      setReconcileReason('')
+      setReconcileMessage(
+        `Created ${result.createdCount} missing permission records. No role grants were added; ${result.stalePreservedCount} stale legacy records were preserved for review.`,
+      )
+      await loadPermissions()
+    } catch (cause) {
+      setReconciliationError(cause instanceof Error ? cause.message : 'Permission registry reconciliation failed.')
+    } finally {
+      setReconciling(false)
+    }
+  }
+
+  const reconcileMissingRoleGrants = async () => {
+    if (!token || roleGrantBusy) return
+    const reason = roleGrantReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setRoleGrantError('Enter a meaningful role-grant reconciliation reason (8-500 characters).')
+      return
+    }
+    setRoleGrantBusy(true)
+    setRoleGrantError(null)
+    setRoleGrantMessage(null)
+    try {
+      const result = await api.platformRoleGrantReconcileRegistry(token, reason)
+      setRoleGrantReason('')
+      setRoleGrantMessage('Added ' + result.createdCount + ' Registry-declared role grants. Removed 0 existing grants; preserved ' + result.stalePreservedCount + ' grants outside the declared policy for review.')
+      await loadPermissions()
+    } catch (cause) {
+      setRoleGrantError(cause instanceof Error ? cause.message : 'Registry role-grant reconciliation failed.')
+    } finally {
+      setRoleGrantBusy(false)
+    }
+  }
+
+  const roleGrantMetrics = [
+    { label: 'Declared role grants', value: roleGrantReconciliation?.summary.declaredRoleGrantCount ?? 0 },
+    { label: 'Persisted role grants', value: roleGrantReconciliation?.summary.persistedRoleGrantCount ?? 0 },
+    { label: 'Covered assignments', value: roleGrantReconciliation?.summary.coveredCount ?? 0 },
+    { label: 'Missing assignments', value: roleGrantReconciliation?.summary.missingCount ?? 0 },
+    { label: 'Stale assignments', value: roleGrantReconciliation?.summary.staleCount ?? 0 },
+  ]
+  const missingRoleGrants = roleGrantReconciliation?.missing ?? []
+  const staleRoleGrants = roleGrantReconciliation?.stale ?? []
 
   const roleCount = new Set(items.flatMap((item) => item.rolePermissions.map((role) => role.role))).size
   const missingDeclarations = reconciliation?.declared.filter((item) => !item.persisted) ?? []
@@ -139,6 +217,19 @@ export function PermissionsPage() {
                 </div>
               ))}
             </div>
+            {reconcileMessage && <div role="status" className="mt-4 rounded-xl border bg-muted/30 p-3 text-sm">{reconcileMessage}</div>}
+            <div className="mt-4 rounded-xl border bg-background/50 p-4">
+              <div className="font-medium">Safe reconciliation</div>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Creates only missing Registry-declared permission records. It does not assign roles, change user grants or delete stale legacy permissions.
+              </p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <Input value={reconcileReason} onChange={(event) => setReconcileReason(event.target.value)} maxLength={500} placeholder="Reason for reconciliation (8-500 characters)" aria-label="Permission reconciliation reason" />
+                <Button onClick={() => void reconcileMissingPermissions()} disabled={reconciling || reconciliationLoading || missingDeclarations.length === 0 || reconcileReason.trim().length < 8}>
+                  {reconciling ? 'Reconciling?' : 'Create missing permission records'}
+                </Button>
+              </div>
+            </div>
             <div className="mt-5 grid gap-4 lg:grid-cols-2">
               <div className="rounded-xl border p-4">
                 <h3 className="font-medium">Missing declarations</h3>
@@ -165,6 +256,8 @@ export function PermissionsPage() {
                       <li key={item.id} className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
                         <div className="font-medium">{label(item.module)} / {label(item.resource)}</div>
                         <div className="mt-1 text-xs text-muted-foreground">{item.action} · {item.scope}</div>
+                        <div className="mt-1 text-xs text-muted-foreground">Assigned roles: {item.assignedRoles?.join(', ') || 'none'} | Direct grants: {item.accessGrantCount ?? 0}</div>
+                        <div className="mt-1 text-xs text-muted-foreground">Preserved for manual review; not active as a Registry capability.</div>
                         <div className="mt-1 break-all font-mono text-[11px] text-muted-foreground">{item.id}</div>
                       </li>
                     ))}
@@ -176,6 +269,58 @@ export function PermissionsPage() {
         ) : (
           <p className="py-8 text-center text-sm text-muted-foreground">Registry reconciliation is not available.</p>
         )}
+      </section>
+
+      <section className="rounded-2xl border bg-card p-5">
+        <div className="mb-4 flex items-center gap-2">
+          <ShieldCheck className="size-4 text-primary" />
+          <h2 className="font-semibold">Registry role-grant reconciliation</h2>
+          <span className="text-xs text-muted-foreground">Explicit central policy versus persisted role assignments</span>
+        </div>
+        {roleGrantError && <div className="mb-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{roleGrantError}</div>}
+        {roleGrantLoading ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">Checking Registry role assignments…</div>
+        ) : roleGrantReconciliation ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {roleGrantMetrics.map((metric) => (
+                <div key={metric.label} className="rounded-xl border bg-background/60 p-3">
+                  <div className="text-2xl font-semibold tabular-nums">{metric.value}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">{metric.label}</div>
+                </div>
+              ))}
+            </div>
+            {roleGrantMessage && <div role="status" className="mt-4 rounded-xl border bg-muted/30 p-3 text-sm">{roleGrantMessage}</div>}
+            <div className="mt-4 rounded-xl border bg-background/50 p-4">
+              <div className="font-medium">Audited additive reconciliation</div>
+              <p className="mt-1 text-sm text-muted-foreground">Adds only roles explicitly declared for a Registry capability and scope. Existing grants outside the policy are preserved for review; no grants are removed.</p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <Input value={roleGrantReason} onChange={(event) => setRoleGrantReason(event.target.value)} maxLength={500} placeholder="Reason for role-grant reconciliation (8-500 characters)" aria-label="Role grant reconciliation reason" />
+                <Button onClick={() => void reconcileMissingRoleGrants()} disabled={roleGrantBusy || roleGrantLoading || missingRoleGrants.length === 0 || roleGrantReason.trim().length < 8}>
+                  {roleGrantBusy ? 'Reconciling…' : 'Add missing declared role grants'}
+                </Button>
+              </div>
+            </div>
+            <div className="mt-5 grid gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border p-4">
+                <h3 className="font-medium">Missing role assignments</h3>
+                {missingRoleGrants.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">All Registry-declared role grants are persisted.</p> : (
+                  <ul className="mt-3 max-h-80 space-y-2 overflow-auto">
+                    {missingRoleGrants.map((item) => <li key={[item.module, item.resource, item.action, item.scope, item.role].join('|')} className="rounded-lg bg-muted/40 px-3 py-2 text-sm"><div className="font-medium">{label(item.module)} / {label(item.resource)}</div><div className="mt-1 text-xs text-muted-foreground">{item.action} · {item.scope} · {item.role}</div></li>)}
+                  </ul>
+                )}
+              </div>
+              <div className="rounded-xl border p-4">
+                <h3 className="font-medium">Existing grants outside declared policy</h3>
+                {staleRoleGrants.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No extra grants were found on policy-managed capabilities.</p> : (
+                  <ul className="mt-3 max-h-80 space-y-2 overflow-auto">
+                    {staleRoleGrants.map((item) => <li key={[item.permissionId, item.role].join('|')} className="rounded-lg bg-muted/40 px-3 py-2 text-sm"><div className="font-medium">{label(item.module)} / {label(item.resource)}</div><div className="mt-1 text-xs text-muted-foreground">{item.action} · {item.scope} · {item.role}</div><div className="mt-1 text-xs text-muted-foreground">Preserved for manual review; no automatic removal.</div></li>)}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </>
+        ) : <p className="py-8 text-center text-sm text-muted-foreground">Registry role-grant reconciliation is not available.</p>}
       </section>
 
       <section className="rounded-2xl border bg-card p-5">
@@ -206,6 +351,7 @@ export function PermissionsPage() {
                   <th className="pb-3 pr-4">Resource</th>
                   <th className="pb-3 pr-4">Action</th>
                   <th className="pb-3 pr-4">Scope</th>
+                  <th className="pb-3 pr-4">Registry state</th>
                   <th className="pb-3 pr-4">Roles</th>
                   <th className="pb-3">Fields</th>
                 </tr>
@@ -217,6 +363,7 @@ export function PermissionsPage() {
                     <td className="py-3 pr-4 font-medium">{label(item.resource)}</td>
                     <td className="py-3 pr-4"><span className="rounded-full bg-muted px-2 py-1 text-xs">{item.action}</span></td>
                     <td className="py-3 pr-4">{item.scope}</td>
+                    <td className="py-3 pr-4"><span className={item.registryDeclared ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive'}>{item.registryDeclared ? 'Declared / active' : 'Stale / inactive'}</span></td>
                     <td className="py-3 pr-4">{item.rolePermissions.map((role) => role.role).join(', ') || '—'}</td>
                     <td className="py-3">{item.fieldPermissions.length ? item.fieldPermissions.map((field) => field.field + ':' + field.effect).join(', ') : 'Resource-level'}</td>
                   </tr>

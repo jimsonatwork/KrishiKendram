@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 
 import { UsersService } from './users.service';
 
@@ -7,8 +7,16 @@ describe('UsersService - centralized field policy', () => {
     user: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
+      findMany: jest.fn(),
+      count: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+    },
+    userHistory: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      create: jest.fn(),
+      deleteMany: jest.fn(),
     },
     resourceRelationship: {
       findMany: jest.fn(),
@@ -284,6 +292,9 @@ describe('UsersService - centralized field policy', () => {
 
 
   it('rejects an invalid role during update', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'super-admin-id'
+      ? { id: 'super-admin-id', email: 'root-admin@example.test', role: 'SUPER_ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Test User', email: 'test@example.com', status: 'ACTIVE', role: 'FARMER' });
     registry.validateResourceField.mockImplementation(
       (
         resource: string,
@@ -311,13 +322,84 @@ describe('UsersService - centralized field policy', () => {
         {
           role: 'INVALID_ROLE' as any,
         },
+        'super-admin-id',
       ),
     ).rejects.toThrow(
       BadRequestException,
     )
   })
 
+  it('prevents an Admin from assigning a privileged user role through generic UPDATE', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'admin-id'
+      ? { id: 'admin-id', email: 'admin@example.test', role: 'ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Test User', email: 'test@example.com', status: 'ACTIVE', role: 'FARMER' });
+
+    await expect(service.update('user-id', { role: 'SUPER_ADMIN' as any }, 'admin-id'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('prevents an Admin from restoring a historical version that elevates a user to Super Admin', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'admin-id'
+      ? { id: 'admin-id', email: 'admin@example.test', role: 'ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Test User', email: 'test@example.com', mobile: null, status: 'ACTIVE', role: 'FARMER', preferredLanguage: 'en', preferredInputMethod: 'TEXT', profileCompletion: 100, isVerified: true });
+    prisma.userHistory.findUnique.mockResolvedValue({
+      userId: 'user-id',
+      version: 1,
+      beforeData: { id: 'user-id', name: 'Test User', email: 'test@example.com', mobile: null, role: 'SUPER_ADMIN', status: 'ACTIVE', preferredLanguage: 'en', preferredInputMethod: 'TEXT', profileCompletion: 100, isVerified: true },
+    });
+
+    await expect(service.restoreVersion('user-id', 1, 'admin-id'))
+      .rejects.toThrow('Only an active Super Admin may restore privileged user roles or status');
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('requires the deletion workflow rather than a normal status update', async () => {
+    await expect(service.update('user-id', { status: 'PENDING_DELETE' as any }))
+      .rejects.toThrow('Use the dedicated user deletion workflow to mark an account for deletion');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('prevents an Admin from restoring a Super Admin account', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'admin-id'
+      ? { id: 'admin-id', email: 'admin@example.test', role: 'ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Root Admin', email: 'root@example.test', status: 'PENDING_DELETE', role: 'SUPER_ADMIN' });
+
+    await expect(service.restore('user-id', 'admin-id'))
+      .rejects.toThrow('Only an active Super Admin may restore a Super Admin account');
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('requires the canonical God identity to restore the canonical God account', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'super-admin-id'
+      ? { id: 'super-admin-id', email: 'another-super-admin@example.test', role: 'SUPER_ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Root Admin', email: 'jimson@jimson.jimson', status: 'PENDING_DELETE', role: 'SUPER_ADMIN' });
+
+    await expect(service.restore('user-id', 'super-admin-id'))
+      .rejects.toThrow('Only an active Super Admin may restore a Super Admin account');
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('prevents an Admin from bulk-deleting a Super Admin account', async () => {
+    const superAdmin = { id: 'target-super-admin', name: 'Root Admin', email: 'root@example.test', mobile: null, role: 'SUPER_ADMIN', status: 'ACTIVE', preferredLanguage: 'en', preferredInputMethod: 'TEXT', profileCompletion: 100, isVerified: true, passwordHash: 'hash', lastLoginAt: null, lastSeenAt: null, createdAt: new Date(), updatedAt: new Date() };
+    prisma.user.findMany.mockResolvedValue([superAdmin]);
+    prisma.user.findUnique.mockResolvedValue({ id: 'admin-id', email: 'admin@example.test', role: 'ADMIN', status: 'ACTIVE' });
+    prisma.user.count.mockResolvedValue(2);
+
+    await expect(service.bulkDelete(['target-super-admin'], 'admin-id'))
+      .rejects.toThrow('Only an active Super Admin may delete a Super Admin account');
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid status during update', async () => {
+    prisma.user.findUnique.mockImplementation(async ({ where }: any) => where.id === 'super-admin-id'
+      ? { id: 'super-admin-id', email: 'root-admin@example.test', role: 'SUPER_ADMIN', status: 'ACTIVE' }
+      : { id: 'user-id', name: 'Test User', email: 'test@example.com', status: 'ACTIVE', role: 'FARMER' });
     registry.validateResourceField.mockImplementation(
       (
         resource: string,
@@ -345,6 +427,7 @@ describe('UsersService - centralized field policy', () => {
         {
           status: 'INVALID_STATUS' as any,
         },
+        'super-admin-id',
       ),
     ).rejects.toThrow(
       BadRequestException,

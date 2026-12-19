@@ -7,13 +7,33 @@ describe('Marketplace shopping profile and visitor analytics', () => {
     marketplaceBuyerProfile: { findUnique: jest.fn(), upsert: jest.fn(), update: jest.fn() },
     marketplaceListing: { findFirst: jest.fn() },
     marketplaceListingViewEvent: { findFirst: jest.fn(), create: jest.fn(), findMany: jest.fn() },
+    $transaction: jest.fn(),
   };
-  const audit: any = { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) };
+  const audit: any = { create: jest.fn().mockResolvedValue({ id: 'audit-1' }), createInTransaction: jest.fn().mockResolvedValue(undefined) };
+  const buyerProfileRegistry: any = {
+    validateResourceField: jest.fn((_resource: string, field: string, value: unknown) => {
+      const enums: Record<string, string[]> = {
+        buyerType: ['FARMER', 'BUSINESS', 'COMMISSION_AGENT', 'BROKER', 'HOUSEHOLD', 'INPUT_RETAILER', 'SERVICE_PROVIDER', 'OTHER'],
+        purchasePurpose: ['FARMING', 'BUSINESS_USE', 'RESALE', 'COMMISSION', 'BROKERAGE', 'HOUSEHOLD', 'MIXED'],
+        moduleTargets: ['marketplace', 'farms', 'crops', 'livestock', 'inventory', 'finance'],
+      };
+      let valid = true;
+      if (enums[field]) valid = typeof value === 'string' ? enums[field].includes(value) : Array.isArray(value) && value.every(item => typeof item === 'string' && enums[field].includes(item));
+      if (field === 'crossModuleConsent') valid = typeof value === 'boolean';
+      if (field === 'cropInterests') valid = Array.isArray(value) && value.length <= 30 && value.every(item => typeof item === 'string' && item.length <= 80);
+      if (field === 'businessName') valid = value === null || (typeof value === 'string' && value.length <= 160);
+      if (field === 'regionLabel') valid = value === null || (typeof value === 'string' && value.length <= 160);
+      if (field === 'operationScale') valid = value === null || (typeof value === 'string' && value.length <= 80);
+      return { valid, value, errors: valid ? [] : ['invalid'] };
+    }),
+  };
   let service: MarketplaceService;
+  const transaction = { marketplaceBuyerProfile: prisma.marketplaceBuyerProfile };
 
   beforeEach(() => {
     jest.clearAllMocks();
-    service = new MarketplaceService(prisma, {} as any, audit, {} as any, {} as any);
+    prisma.$transaction.mockImplementation((callback: (tx: any) => Promise<unknown>) => callback(transaction));
+    service = new MarketplaceService(prisma, {} as any, audit, buyerProfileRegistry, {} as any);
   });
 
   it('saves a buyer persona and only allows selected modules when consent is explicit', async () => {
@@ -22,7 +42,7 @@ describe('Marketplace shopping profile and visitor analytics', () => {
     const result = await service.saveBuyerProfile('buyer-1', {
       buyerType: 'COMMISSION_AGENT', purchasePurpose: 'COMMISSION',
       cropInterests: ['paddy', 'paddy', ' cotton '],
-      crossModuleConsent: true, moduleTargets: ['crops', 'finance', 'external'],
+      crossModuleConsent: true, moduleTargets: ['crops', 'finance'],
     });
     expect(result.profile).toMatchObject({
       buyerType: 'COMMISSION_AGENT', purchasePurpose: 'COMMISSION',
@@ -30,7 +50,8 @@ describe('Marketplace shopping profile and visitor analytics', () => {
       crossModuleConsent: true,
     });
     expect(result.profile.consentAt).toBeInstanceOf(Date);
-    expect(audit.create).toHaveBeenCalledWith(expect.objectContaining({
+    expect(buyerProfileRegistry.validateResourceField).toHaveBeenCalledWith('marketplaceBuyerProfile', 'moduleTargets', ['crops', 'finance']);
+    expect(audit.createInTransaction).toHaveBeenCalledWith(transaction, expect.objectContaining({
       actorId: 'buyer-1', action: 'MARKETPLACE_BUYER_PROFILE_UPDATED',
     }));
   });
@@ -52,6 +73,14 @@ describe('Marketplace shopping profile and visitor analytics', () => {
       .rejects.toBeInstanceOf(BadRequestException);
     await expect(service.saveBuyerProfile('buyer-1', { buyerType: 'FARMER', purchasePurpose: 'UNKNOWN' }))
       .rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects unsupported cross-module targets instead of silently dropping them', async () => {
+    await expect(service.saveBuyerProfile('buyer-1', {
+      crossModuleConsent: true,
+      moduleTargets: ['external-system'],
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('only returns profile context to modules the user explicitly selected', async () => {
@@ -77,6 +106,10 @@ describe('Marketplace shopping profile and visitor analytics', () => {
     expect(result.profile.moduleTargets).toEqual([]);
     expect(result.profile.consentRevokedAt).toBeInstanceOf(Date);
     expect(prisma.marketplaceBuyerProfile.update).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'buyer-1' } }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(transaction, expect.objectContaining({
+      actorId: 'buyer-1',
+      action: 'REVOKE_MARKETPLACE_BUYER_PROFILE_CROSS_MODULE_CONSENT',
+    }));
   });
 
   it('counts unique anonymous sessions in the last hour without storing the session key', async () => {

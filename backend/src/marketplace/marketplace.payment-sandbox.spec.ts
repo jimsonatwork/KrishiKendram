@@ -25,7 +25,7 @@ describe('Marketplace sandbox payment flow', () => {
       marketplaceOrder: { findUnique: jest.fn().mockResolvedValue({ id: 'order-1', buyerId: 'buyer-1', sellerId: 'seller-1', status: 'ACCEPTED', buyerTotal: new Prisma.Decimal('125.00'), currency: 'INR', pricingSnapshot: { subtotal: '125.00' } }) },
       marketplacePayment: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(payment), create: jest.fn(), update: jest.fn() },
       marketplacePaymentEvent: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() },
-      marketplaceRefund: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }), create: jest.fn(), update: jest.fn() },
+      marketplaceRefund: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }), create: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       marketplaceChargeback: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }), create: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       marketplacePayoutHold: { create: jest.fn().mockResolvedValue({ id: 'hold-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       marketplaceLedgerEntry: { create: jest.fn() },
@@ -74,7 +74,10 @@ describe('Marketplace sandbox payment flow', () => {
     prisma.marketplaceLedgerEntry.create.mockResolvedValue({});
     prisma.$transaction.mockImplementation((fn: any) => fn({
       marketplacePaymentEvent: { findUnique: jest.fn().mockResolvedValue(null), create: prisma.marketplacePaymentEvent.create },
-      marketplacePayment: { update: prisma.marketplacePayment.update },
+      marketplacePayment: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue({ ...payment, status: 'CAPTURED' }),
+      },
       marketplaceLedgerEntry: { create: prisma.marketplaceLedgerEntry.create },
     }));
     const result = await service.handleSandboxPaymentWebhook(raw, signature, event);
@@ -106,7 +109,8 @@ describe('Marketplace sandbox payment flow', () => {
     const refund = { id: 'refund-2', orderId: 'order-1', paymentId: payment.id, status: 'REQUESTED', amount: new Prisma.Decimal('25.00'), currency: 'INR', providerRefundId: 'sandbox_refund_1234', payment: { provider: 'sandbox' } };
     prisma.marketplaceRefund.findFirst.mockResolvedValue(refund);
     prisma.marketplacePaymentEvent.findUnique.mockResolvedValue(null);
-    prisma.marketplaceRefund.update.mockResolvedValue({ ...refund, status: 'SUCCEEDED' });
+    prisma.marketplaceRefund.updateMany.mockResolvedValue({ count: 1 });
+    prisma.marketplaceRefund.findUnique.mockResolvedValue({ ...refund, status: 'SUCCEEDED' });
     prisma.marketplacePaymentEvent.create.mockResolvedValue({});
     prisma.marketplaceLedgerEntry.create.mockResolvedValue({});
     const event = { eventId: 'refund-event-001', providerRefundId: refund.providerRefundId, status: 'SUCCEEDED' as const, amount: '25.00', currency: 'INR' };
@@ -114,13 +118,46 @@ describe('Marketplace sandbox payment flow', () => {
     const signature = createHmac('sha256', process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET!).update(raw).digest('hex');
     prisma.$transaction.mockImplementation((fn: any) => fn({
       marketplacePaymentEvent: { findUnique: jest.fn().mockResolvedValue(null), create: prisma.marketplacePaymentEvent.create },
-      marketplaceRefund: { update: prisma.marketplaceRefund.update },
+      marketplaceRefund: { updateMany: prisma.marketplaceRefund.updateMany, findUnique: prisma.marketplaceRefund.findUnique },
       marketplaceLedgerEntry: { create: prisma.marketplaceLedgerEntry.create },
     }));
     const result = await service.handleSandboxRefundWebhook(raw, signature, event);
     expect(result).toMatchObject({ accepted: true, refundStatus: 'SUCCEEDED', simulationOnly: true, ledgerEntriesCreated: 2 });
     expect(prisma.marketplaceLedgerEntry.create).toHaveBeenNthCalledWith(1, { data: expect.objectContaining({ refundId: refund.id, direction: 'DEBIT', accountCode: 'BUYER_FUNDS_HELD' }) });
     expect(prisma.marketplaceLedgerEntry.create).toHaveBeenNthCalledWith(2, { data: expect.objectContaining({ refundId: refund.id, direction: 'CREDIT', accountCode: 'PAYMENT_CLEARING' }) });
+  });
+
+  it('rejects a stale concurrent sandbox refund outcome before ledger or audit writes', async () => {
+    const refund = {
+      id: 'refund-race-1',
+      orderId: 'order-1',
+      paymentId: payment.id,
+      status: 'REQUESTED',
+      amount: new Prisma.Decimal('25.00'),
+      currency: 'INR',
+      providerRefundId: 'sandbox_refund_race',
+      payment: { provider: 'sandbox' },
+    };
+    prisma.marketplaceRefund.findFirst.mockResolvedValue(refund);
+    const event = {
+      eventId: 'refund-race-event-001',
+      providerRefundId: refund.providerRefundId,
+      status: 'SUCCEEDED' as const,
+      amount: '25.00',
+      currency: 'INR',
+    };
+    const raw = Buffer.from(JSON.stringify(event));
+    const signature = createHmac('sha256', process.env.KK_MARKETPLACE_PAYMENT_SANDBOX_SECRET!).update(raw).digest('hex');
+    prisma.$transaction.mockImplementation((fn: any) => fn({
+      marketplacePaymentEvent: { findUnique: jest.fn().mockResolvedValue(null) },
+      marketplaceRefund: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    }));
+
+    await expect(
+      service.handleSandboxRefundWebhook(raw, signature, event),
+    ).rejects.toThrow('state changed before this event could be committed');
+    expect(prisma.marketplaceLedgerEntry.create).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
   it('opens an idempotent sandbox chargeback with an evidence deadline and payout hold', async () => {

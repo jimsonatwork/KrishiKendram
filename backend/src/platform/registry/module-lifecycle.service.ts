@@ -1,29 +1,21 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ModuleDefinition, ModuleLifecycleState } from './module-definition.interface';
+import {
+  ModuleDefinition,
+  ModuleLifecycleState,
+} from './module-definition.interface';
 import { RegistryService } from './registry.service';
-
-const SETTING_KEY = 'platform.module-lifecycle';
-
-type LifecycleHistoryEntry = {
-  moduleId: string;
-  version: number;
-  from: ModuleLifecycleState;
-  to: ModuleLifecycleState;
-  action: 'UPDATE' | 'ROLLBACK';
-  reason: string;
-  actorId: string;
-  createdAt: string;
-  ipAddress: string | null;
-  userAgent: string | null;
-  rolledBackFromVersion?: number;
-};
-
-type LifecycleStore = {
-  modules: Record<string, ModuleLifecycleState>;
-  history: LifecycleHistoryEntry[];
-};
 
 export interface ModuleLifecycleStatus {
   moduleId: string;
@@ -32,18 +24,46 @@ export interface ModuleLifecycleStatus {
   unavailableDependencies: string[];
 }
 
+type PersistedModuleLifecycle = {
+  version?: number;
+  modules?: Record<string, ModuleLifecycleState>;
+  lastChange?: {
+    moduleId: string;
+    from: ModuleLifecycleState;
+    to: ModuleLifecycleState;
+    reason: string;
+    actorId: string;
+    changedAt: string;
+  };
+};
+
+const LIFECYCLE_SETTING_KEY = 'registry.modules.lifecycle';
+const LIFECYCLE_SETTING_ID = 'registry-modules-lifecycle';
+const VALID_STATES = new Set<ModuleLifecycleState>([
+  'ACTIVE',
+  'DISABLED',
+  'DEPRECATED',
+]);
+
 @Injectable()
 export class ModuleLifecycleService implements OnModuleInit {
   constructor(
     private readonly registry: RegistryService,
-    private readonly prisma: PrismaService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const setting = await this.prisma.systemSetting.findUnique({ where: { key: SETTING_KEY } });
-    const store = this.parseStore(setting?.value);
-    for (const [moduleId, lifecycle] of Object.entries(store.modules)) {
-      if (this.registry.hasModule(moduleId)) this.registry.setModuleLifecycle(moduleId, lifecycle);
+    if (!this.prisma) return;
+    const setting = await this.prisma.systemSetting.findUnique({
+      where: { key: LIFECYCLE_SETTING_KEY },
+      select: { value: true },
+    });
+    const value = setting?.value as PersistedModuleLifecycle | undefined;
+    for (const [moduleId, lifecycle] of Object.entries(value?.modules ?? {})) {
+      if (this.registry.hasModule(moduleId) && VALID_STATES.has(lifecycle)) {
+        this.registry.setModuleLifecycle(moduleId, lifecycle);
+      }
     }
   }
 
@@ -61,7 +81,7 @@ export class ModuleLifecycleService implements OnModuleInit {
 
   assertTransitionAllowed(from: ModuleLifecycleState, to: ModuleLifecycleState): void {
     if (!this.canTransition(from, to)) {
-      throw new BadRequestException('Invalid module lifecycle transition: ' + from + ' -> ' + to + '.');
+      throw new BadRequestException(`Invalid module lifecycle transition: ${from} -> ${to}.`);
     }
   }
 
@@ -70,138 +90,178 @@ export class ModuleLifecycleService implements OnModuleInit {
     lifecycle: ModuleLifecycleState,
     actorId: string,
     reason: string,
-    context: { ipAddress?: string; userAgent?: string | null } = {},
+    requestContext?: { ipAddress?: string | null; userAgent?: string | null },
   ) {
-    return this.transition(moduleId, lifecycle, actorId, reason, 'UPDATE', context);
+    if (!this.prisma || !this.audit) {
+      throw new ConflictException('Persistent module lifecycle governance is unavailable.');
+    }
+    if (!actorId) throw new ForbiddenException('An authenticated actor is required.');
+    if (!VALID_STATES.has(lifecycle)) throw new BadRequestException('Unsupported module lifecycle state.');
+    const normalizedReason = reason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful change reason (8-500 characters) is required.');
+    }
+
+    const current = this.registry.getModule(moduleId);
+    if (!current) throw new NotFoundException(`Module '${moduleId}' is not registered.`);
+    if (moduleId === 'platform' && lifecycle !== 'ACTIVE') {
+      throw new ForbiddenException('The platform root module cannot be disabled or deprecated.');
+    }
+    this.assertTransitionAllowed(current.lifecycle, lifecycle);
+
+    if (lifecycle === 'DISABLED') {
+      const blockingDependents = this.registry.getAllModules()
+        .filter((module) =>
+          module.lifecycle !== 'DISABLED' &&
+          (module.dependencies ?? []).includes(moduleId),
+        )
+        .map((module) => module.id);
+      if (blockingDependents.length) {
+        throw new ConflictException(
+          `Disable dependent modules first: ${blockingDependents.join(', ')}.`,
+        );
+      }
+    } else {
+      const unavailable = this.getUnavailableDependencies(moduleId);
+      if (unavailable.length) {
+        throw new ConflictException(
+          `Module dependencies are not operational: ${unavailable.join(', ')}.`,
+        );
+      }
+    }
+
+    const changedAt = new Date();
+    let version = 1;
+    await this.prisma.$transaction(async (tx) => {
+      const persisted = await tx.systemSetting.findUnique({
+        where: { key: LIFECYCLE_SETTING_KEY },
+        select: { id: true, value: true },
+      });
+      const previousValue = (persisted?.value ?? {}) as PersistedModuleLifecycle;
+      const previousState = previousValue.modules?.[moduleId] ?? current.lifecycle;
+      if (previousState !== current.lifecycle) {
+        throw new ConflictException('Module lifecycle changed elsewhere. Refresh the Registry before retrying.');
+      }
+      version = (Number(previousValue.version) || 0) + 1;
+      const nextValue: Prisma.InputJsonValue = {
+        version,
+        modules: {
+          ...(previousValue.modules ?? {}),
+          [moduleId]: lifecycle,
+        },
+        lastChange: {
+          moduleId,
+          from: current.lifecycle,
+          to: lifecycle,
+          reason: normalizedReason,
+          actorId,
+          changedAt: changedAt.toISOString(),
+        },
+      };
+
+      await tx.systemSetting.upsert({
+        where: { key: LIFECYCLE_SETTING_KEY },
+        create: {
+          id: LIFECYCLE_SETTING_ID,
+          key: LIFECYCLE_SETTING_KEY,
+          value: nextValue,
+          category: 'registry',
+          label: 'Versioned canonical module lifecycle state',
+          editable: true,
+          updatedById: actorId,
+          updatedAt: changedAt,
+        },
+        update: {
+          value: nextValue,
+          category: 'registry',
+          label: 'Versioned canonical module lifecycle state',
+          editable: true,
+          updatedById: actorId,
+          updatedAt: changedAt,
+        },
+      });
+
+      await this.audit!.createInTransaction(tx, {
+        actorId,
+        action: 'PLATFORM_MODULE_LIFECYCLE_UPDATED',
+        resourceType: 'MODULE',
+        resourceId: moduleId,
+        description: `Module '${moduleId}' changed from ${current.lifecycle} to ${lifecycle}.`,
+        metadata: {
+          version,
+          from: current.lifecycle,
+          to: lifecycle,
+          reason: normalizedReason,
+          previousSnapshot: previousValue as Prisma.InputJsonValue,
+          changedAt: changedAt.toISOString(),
+        },
+        ipAddress: requestContext?.ipAddress ?? null,
+        userAgent: requestContext?.userAgent ?? null,
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    const updated = this.registry.setModuleLifecycle(moduleId, lifecycle);
+    return {
+      ...updated,
+      status: this.getStatus(moduleId),
+      version,
+      changedAt: changedAt.toISOString(),
+      reason: normalizedReason,
+    };
   }
 
   async rollbackLifecycle(
     moduleId: string,
-    version: number,
+    targetVersion: number,
     actorId: string,
     reason: string,
-    context: { ipAddress?: string; userAgent?: string | null } = {},
+    requestContext?: { ipAddress?: string | null; userAgent?: string | null },
   ) {
-    if (!Number.isInteger(version) || version < 1) throw new BadRequestException('A valid lifecycle history version is required.');
-    const setting = await this.prisma.systemSetting.findUnique({ where: { key: SETTING_KEY } });
-    const store = this.parseStore(setting?.value);
-    const target = store.history.find((entry) => entry.moduleId === moduleId && entry.version === version);
-    if (!target) throw new NotFoundException('The requested module lifecycle history version was not found.');
-    return this.transition(moduleId, target.from, actorId, reason, 'ROLLBACK', context, version);
-  }
-
-  async getHistory(moduleId: string): Promise<LifecycleHistoryEntry[]> {
-    if (!this.registry.hasModule(moduleId)) throw new NotFoundException('Module is not registered.');
-    const setting = await this.prisma.systemSetting.findUnique({ where: { key: SETTING_KEY } });
-    return this.parseStore(setting?.value).history
-      .filter((entry) => entry.moduleId === moduleId)
-      .sort((left, right) => right.version - left.version);
-  }
-
-  private async transition(
-    moduleId: string,
-    next: ModuleLifecycleState,
-    actorId: string,
-    reason: string,
-    action: 'UPDATE' | 'ROLLBACK',
-    context: { ipAddress?: string; userAgent?: string | null },
-    rolledBackFromVersion?: number,
-  ) {
-    if (!this.registry.hasModule(moduleId)) throw new NotFoundException('Module is not registered.');
-    if (!actorId || !actorId.trim()) throw new BadRequestException('An authenticated actor is required.');
-    if (!reason || reason.trim().length < 10) throw new BadRequestException('A meaningful reason of at least 10 characters is required.');
-
-    const result = await this.prisma['$transaction'](async (tx) => {
-      const setting = await tx.systemSetting.findUnique({ where: { key: SETTING_KEY } });
-      const store = this.parseStore(setting?.value);
-      const current = store.modules[moduleId] ?? this.registry.getModule(moduleId)?.lifecycle;
-      if (!current) throw new NotFoundException('Module is not registered.');
-      this.assertTransitionAllowed(current, next);
-      const previousEntries = store.history.filter((entry) => entry.moduleId === moduleId);
-      const version = previousEntries.reduce((highest, entry) => Math.max(highest, entry.version), 0) + 1;
-      const entry: LifecycleHistoryEntry = {
-        moduleId,
-        version,
-        from: current,
-        to: next,
-        action,
-        reason: reason.trim(),
-        actorId,
-        createdAt: new Date().toISOString(),
-        ipAddress: context.ipAddress ?? null,
-        userAgent: context.userAgent ?? null,
-        ...(rolledBackFromVersion ? { rolledBackFromVersion } : {}),
-      };
-      const updated: LifecycleStore = {
-        modules: { ...store.modules, [moduleId]: next },
-        history: [...store.history, entry],
-      };
-      await tx.systemSetting.upsert({
-        where: { key: SETTING_KEY },
-        create: {
-          id: 'platform-module-lifecycle',
-          key: SETTING_KEY,
-          value: updated as unknown as Prisma.InputJsonValue,
-          category: 'platform',
-          label: 'Platform module lifecycle state and history',
-          editable: false,
-          updatedById: actorId,
-        },
-        update: {
-          value: updated as unknown as Prisma.InputJsonValue,
-          category: 'platform',
-          label: 'Platform module lifecycle state and history',
-          editable: false,
-          updatedById: actorId,
-        },
-      });
-      await tx.auditEvent.create({
-        data: {
-          actorId,
-          action: action === 'ROLLBACK' ? 'GOD_MODULE_LIFECYCLE_ROLLED_BACK' : 'GOD_MODULE_LIFECYCLE_UPDATED',
-          resourceType: 'PLATFORM_MODULE',
-          resourceId: moduleId,
-          description: 'Module lifecycle changed from ' + current + ' to ' + next + '.',
-          metadata: {
-            moduleId,
-            from: current,
-            to: next,
-            version,
-            action,
-            reason: reason.trim(),
-            rolledBackFromVersion: rolledBackFromVersion ?? null,
-          },
-          ipAddress: context.ipAddress ?? null,
-          userAgent: context.userAgent ?? null,
-        },
-      });
-      return { moduleId, lifecycle: next, previousLifecycle: current, version, action, reason: reason.trim() };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-
-    this.registry.setModuleLifecycle(moduleId, next);
-    return result;
-  }
-
-  private parseStore(value: unknown): LifecycleStore {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return { modules: {}, history: [] };
-    const source = value as Record<string, unknown>;
-    const modules: Record<string, ModuleLifecycleState> = {};
-    if (source.modules && typeof source.modules === 'object' && !Array.isArray(source.modules)) {
-      for (const [moduleId, lifecycle] of Object.entries(source.modules as Record<string, unknown>)) {
-        if (lifecycle === 'ACTIVE' || lifecycle === 'DISABLED' || lifecycle === 'DEPRECATED') modules[moduleId] = lifecycle;
-      }
+    if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+      throw new BadRequestException('A valid lifecycle history version is required.');
     }
-    const history = Array.isArray(source.history) ? source.history.filter((entry): entry is LifecycleHistoryEntry => {
-      if (!entry || typeof entry !== 'object') return false;
-      const item = entry as Record<string, unknown>;
-      return typeof item.moduleId === 'string' && Number.isInteger(item.version)
-        && (item.from === 'ACTIVE' || item.from === 'DISABLED' || item.from === 'DEPRECATED')
-        && (item.to === 'ACTIVE' || item.to === 'DISABLED' || item.to === 'DEPRECATED')
-        && (item.action === 'UPDATE' || item.action === 'ROLLBACK')
-        && typeof item.reason === 'string' && typeof item.actorId === 'string'
-        && typeof item.createdAt === 'string';
-    }) : [];
-    return { modules, history };
+    const history = await this.getHistory(moduleId, 100);
+    const event = history.find((entry) => {
+      const metadata = entry.metadata as Record<string, unknown> | null;
+      return Number(metadata?.version) === targetVersion;
+    });
+    if (!event) {
+      throw new NotFoundException(`Lifecycle history version ${targetVersion} was not found for module '${moduleId}'.`);
+    }
+    const metadata = event.metadata as Record<string, unknown>;
+    const previousState = metadata.from;
+    if (typeof previousState !== 'string' || !VALID_STATES.has(previousState as ModuleLifecycleState)) {
+      throw new ConflictException('The selected lifecycle history entry has no valid previous state.');
+    }
+    return this.updateLifecycle(
+      moduleId,
+      previousState as ModuleLifecycleState,
+      actorId,
+      reason,
+      requestContext,
+    );
+  }
+
+  async getHistory(moduleId: string, limit = 50) {
+    if (!this.registry.hasModule(moduleId)) throw new NotFoundException(`Module '${moduleId}' is not registered.`);
+    if (!this.prisma) return [];
+    return this.prisma.auditEvent.findMany({
+      where: {
+        action: 'PLATFORM_MODULE_LIFECYCLE_UPDATED',
+        resourceType: 'MODULE',
+        resourceId: moduleId,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(Math.max(limit, 1), 100),
+      select: {
+        id: true,
+        actorId: true,
+        action: true,
+        description: true,
+        metadata: true,
+        createdAt: true,
+      },
+    });
   }
 
   isActive(moduleId: string): boolean {
@@ -232,7 +292,9 @@ export class ModuleLifecycleService implements OnModuleInit {
     const unavailable: string[] = [];
     for (const dependencyId of module.dependencies ?? []) {
       const dependency = this.registry.getModule(dependencyId);
-      if (!dependency || dependency.lifecycle === 'DISABLED' || !this.isDependencyOperational(dependency)) unavailable.push(dependencyId);
+      if (!dependency || dependency.lifecycle === 'DISABLED' || !this.isDependencyOperational(dependency)) {
+        unavailable.push(dependencyId);
+      }
     }
     return unavailable;
   }
@@ -240,7 +302,9 @@ export class ModuleLifecycleService implements OnModuleInit {
   private isDependencyOperational(module: ModuleDefinition): boolean {
     for (const dependencyId of module.dependencies ?? []) {
       const dependency = this.registry.getModule(dependencyId);
-      if (!dependency || dependency.lifecycle === 'DISABLED' || !this.isDependencyOperational(dependency)) return false;
+      if (!dependency || dependency.lifecycle === 'DISABLED' || !this.isDependencyOperational(dependency)) {
+        return false;
+      }
     }
     return true;
   }

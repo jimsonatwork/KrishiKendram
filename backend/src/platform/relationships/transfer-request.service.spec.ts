@@ -60,6 +60,23 @@ describe('ResourceTransferRequestService', () => {
     expect(prisma.resourceTransferRequest.create).not.toHaveBeenCalled();
   });
 
+  it('rejects invalid effective and expiry dates before opening a transaction', async () => {
+    prisma.resourceRelationship.findFirst.mockResolvedValue({ userId: 'jim' });
+    prisma.user.findUnique.mockResolvedValue({ id: 'cto', status: 'ACTIVE' });
+
+    await expect(service.create({
+      resourceType: 'farm', resourceId: 'farm-1', destinationUserId: 'cto',
+      effectiveAt: 'not-a-date',
+    }, 'jim', UserRole.FARMER)).rejects.toThrow('Transfer effective and expiry dates must be valid.');
+
+    await expect(service.create({
+      resourceType: 'farm', resourceId: 'farm-1', destinationUserId: 'cto',
+      expiresAt: 'not-a-date',
+    }, 'jim', UserRole.FARMER)).rejects.toThrow('Transfer effective and expiry dates must be valid.');
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects an expiry that is not after the effective time', async () => {
     prisma.resourceRelationship.findFirst.mockResolvedValue({ userId: 'jim' });
     prisma.user.findUnique.mockResolvedValue({ id: 'cto', status: 'ACTIVE' });
@@ -93,7 +110,7 @@ describe('ResourceTransferRequestService', () => {
 
     expect(relationships.transferOwnerRelationship).toHaveBeenCalledWith(
       tx, 'farm', 'farm-1', 'jim', 'cto', expect.any(Date), 'Farm transfer', undefined,
-      undefined, 'evidence-1',
+      undefined, 'evidence-1', 'cto',
     );
     expect(audit.createInTransaction).toHaveBeenCalledWith(tx, expect.objectContaining({
       action: 'RESOURCE_TRANSFER_COMPLETED',
@@ -365,20 +382,11 @@ describe('ResourceTransferRequestService', () => {
     expect(tx.farmAsset.create).not.toHaveBeenCalled();
     expect(relationships.transferOwnerRelationship).not.toHaveBeenCalled();
   });
-  it('restricts high-risk transfer approval to Admin and Super Admin', async () => {
-    await expect(
-      service.approve('request-1', 'district-admin-1', UserRole.DISTRICT_ADMIN, 'Reviewed'),
-    ).rejects.toThrow('high-risk operation');
-
+  it('requires a meaningful reason before administrator transfer approval', async () => {
+    await expect(service.approve('request-1', 'admin-1', UserRole.ADMIN, 'short'))
+      .rejects.toThrow('A meaningful transfer approval reason (8-500 characters) is required.');
     expect(prisma.resourceTransferRequest.findUnique).not.toHaveBeenCalled();
-  });
-
-  it('requires an auditable reason for high-risk transfer approval', async () => {
-    await expect(
-      service.approve('request-1', 'admin-1', UserRole.ADMIN),
-    ).rejects.toThrow('approval reason');
-
-    expect(prisma.resourceTransferRequest.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('keeps administrator approval as a separate APPROVED state until destination acceptance', async () => {

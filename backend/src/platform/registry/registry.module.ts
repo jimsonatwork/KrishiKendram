@@ -15,6 +15,7 @@ import { CROP_FIELD_DEFINITIONS } from './definitions/fields/crop-field-definiti
 import { FARM_ASSET_FIELD_DEFINITIONS } from './definitions/fields/farm-asset-field-definitions';
 import { LIVESTOCK_FIELD_DEFINITIONS } from './definitions/fields/livestock-field-definitions';
 import { MARKETPLACE_FIELD_DEFINITIONS } from './definitions/fields/marketplace-field-definitions';
+import { MARKETPLACE_BUYER_PROFILE_FIELD_DEFINITIONS } from './definitions/fields/marketplace-buyer-profile-field-definitions';
 import { MARKETPLACE_OFFERING_FIELD_DEFINITIONS } from './definitions/marketplace-offering-definitions';
 import { INVENTORY_FIELD_DEFINITIONS } from './definitions/fields/inventory-field-definitions';
 import { FINANCE_FIELD_DEFINITIONS } from './definitions/fields/finance-field-definitions';
@@ -26,6 +27,8 @@ import { MODULE_DEFINITIONS } from './definitions/modules';
 import { RESOURCE_DEFINITIONS } from './definitions/resources';
 
 import { FARM_RECORD_FIELD_DEFINITIONS } from './definitions/fields/farm-record-field-definitions';
+import { MODULE_LIFECYCLE_FIELD_DEFINITIONS } from './definitions/fields/module-lifecycle-field-definitions';
+import { GENERIC_RESOURCE_NAME_FIELD_DEFINITION } from './definitions/fields/generic-resource-field-definitions';
 
 @Global()
 @Module({
@@ -79,24 +82,7 @@ export class RegistryModule {
 
   // START: Field registration
   private registerFields(): void {
-    this.registry.registerField({
-      name: 'name',
-      type: 'string',
-      description: 'Generic resource name.',
-      validation: {
-        required: false,
-      },
-      normalization: {
-        trim: true,
-      },
-      overrideMode: 'EXTENDABLE',
-      overridableValidation: [
-        'required',
-        'minLength',
-        'maxLength',
-        'pattern',
-      ],
-    });
+    this.registry.registerField(GENERIC_RESOURCE_NAME_FIELD_DEFINITION);
 
     for (const definition of USER_FIELD_DEFINITIONS) {
       this.registry.registerField(definition);
@@ -119,6 +105,10 @@ export class RegistryModule {
     }
 
     for (const definition of MARKETPLACE_FIELD_DEFINITIONS) {
+      this.registry.registerField(definition);
+    }
+
+    for (const definition of MARKETPLACE_BUYER_PROFILE_FIELD_DEFINITIONS) {
       this.registry.registerField(definition);
     }
 
@@ -150,7 +140,7 @@ export class RegistryModule {
       this.registry.registerField(definition);
     }
 
-    for (const definition of CROP_FIELD_DEFINITIONS) {
+    for (const definition of MODULE_LIFECYCLE_FIELD_DEFINITIONS) {
       this.registry.registerField(definition);
     }
   }

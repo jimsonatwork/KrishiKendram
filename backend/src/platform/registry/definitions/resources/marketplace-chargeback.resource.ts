@@ -9,6 +9,7 @@ export const marketplaceChargebackResource: ResourceDefinition = {
   fields: {
     status: { definition: 'marketplaceChargebackStatus' },
     reason: { definition: 'marketplaceChargebackReason' },
+    amount: { definition: 'marketplaceChargebackAmount' },
   },
   searchableFields: ['status', 'orderId'],
   sortableFields: ['createdAt', 'updatedAt', 'status', 'evidenceDeadline'],

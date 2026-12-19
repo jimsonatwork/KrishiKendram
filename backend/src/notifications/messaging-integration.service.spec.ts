@@ -7,6 +7,11 @@ describe('MessagingIntegrationService', () => {
   let consent: any;
   let fetchMock: jest.Mock;
 
+  const audit: any = {
+    create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
+    createInTransaction: jest.fn().mockResolvedValue({ id: 'audit-2' }),
+  };
+
   const prisma: any = {
     messagingProviderConnection: {
       upsert: jest.fn(),
@@ -22,7 +27,7 @@ describe('MessagingIntegrationService', () => {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       update: jest.fn().mockResolvedValue({}),
     },
-    $transaction: jest.fn((operations: Promise<unknown>[]) => Promise.all(operations)),
+    $transaction: jest.fn((operation: any) => typeof operation === 'function' ? operation(prisma) : Promise.all(operation)),
   };
 
   beforeEach(() => {
@@ -42,10 +47,45 @@ describe('MessagingIntegrationService', () => {
     prisma.messagingRecipientConsent.findFirst.mockImplementation(async () => consent);
     fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { user_id: 'arattai-user-1', ack_key: 'ack-1', cost: '0.5' } }) });
     global.fetch = fetchMock as any;
-    service = new MessagingIntegrationService(prisma);
+    service = new MessagingIntegrationService(prisma, audit);
   });
 
   afterAll(() => { delete process.env.KK_MESSAGING_ENCRYPTION_KEY; });
+
+  it('blocks new messaging connections and sends when Notifications is disabled but keeps disconnect available', async () => {
+    const disabledLifecycle = { isOperational: jest.fn().mockReturnValue(false) };
+    const disabledService = new MessagingIntegrationService(prisma, audit, disabledLifecycle as any);
+
+    await expect(disabledService.connectArattai('user-1', {
+      accessToken: 'arattai-access-token-that-is-long-enough',
+    })).rejects.toThrow('Notifications are disabled by platform lifecycle policy.');
+    await expect(disabledService.sendTestPromotion('user-1', {
+      phoneNumber: '919876543210',
+      templateId: 'approved-test-template',
+    })).rejects.toThrow('Notifications are disabled by platform lifecycle policy.');
+    await expect(disabledService.sendTransactionalMessage('user-1', {
+      consentId: 'consent-1',
+      templateId: 'approved-transaction-template',
+    })).rejects.toThrow('Notifications are disabled by platform lifecycle policy.');
+    await expect(disabledService.sendPromotionalMessage('user-1', {
+      consentId: 'consent-1',
+      templateId: 'approved-template',
+    })).rejects.toThrow('Notifications are disabled by platform lifecycle policy.');
+    await expect(disabledService.recordPromotionalConsent('user-1', {
+      phoneNumber: '919876543210', confirmed: true, source: 'IN_APP',
+    })).rejects.toThrow('Notifications are disabled by platform lifecycle policy.');
+    await expect(disabledService.revokeConsent('user-1', 'consent-1')).resolves.toMatchObject({ revoked: true });
+
+    await expect(disabledService.disconnect('user-1', 'ARATTAI')).resolves.toMatchObject({
+      disconnected: true,
+      provider: 'ARATTAI',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(prisma.messagingProviderConnection.upsert).not.toHaveBeenCalled();
+    expect(prisma.messagingProviderConnection.deleteMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', provider: 'ARATTAI' },
+    });
+  });
 
   it('stores the provider token encrypted and never returns the token', async () => {
     const rawToken = 'arattai-access-token-that-is-long-enough';
@@ -55,6 +95,9 @@ describe('MessagingIntegrationService', () => {
     expect(connection.accessTokenTag).toBeTruthy();
     expect(result).not.toHaveProperty('accessToken');
     expect(connection.userId).toBe('user-1');
+    expect(audit.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({
+      actorId: 'user-1', action: 'MESSAGING_PROVIDER_CONNECTED',
+    }));
   });
 
   it('uses the official Arattai test-promotion endpoint and template payload', async () => {
@@ -69,6 +112,8 @@ describe('MessagingIntegrationService', () => {
     }));
     expect(result.accepted).toBe(true);
     expect(result.acknowledgementKey).toBe('ack-1');
+    expect(audit.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'ARATTAI_TEST_PROMOTION_REQUESTED' }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({ action: 'ARATTAI_TEST_PROMOTION_ACCEPTED' }));
   });
 
   it('sends operational notifications only with transactional-purpose consent', async () => {
@@ -84,6 +129,8 @@ describe('MessagingIntegrationService', () => {
       body: JSON.stringify({ id: 'approved-transaction-template', phone_number: '91-9876543210', language: 'te', variables: { order_id: 'KK-42' } }),
     }));
     expect(result.accepted).toBe(true);
+    expect(audit.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'ARATTAI_TRANSACTIONAL_MESSAGE_REQUESTED' }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({ action: 'ARATTAI_TRANSACTIONAL_MESSAGE_ACCEPTED' }));
   });
 
   it('requires recipient opt-in and blocks promotional sends after consent is absent or revoked', async () => {
@@ -105,6 +152,8 @@ describe('MessagingIntegrationService', () => {
       body: JSON.stringify({ id: 'approved-template', phone_number: '91-9876543210', language: 'te', variables: { offer: '10%' } }),
     }));
     expect(result.accepted).toBe(true);
+    expect(audit.create).toHaveBeenCalledWith(expect.objectContaining({ action: 'ARATTAI_PROMOTIONAL_MESSAGE_REQUESTED' }));
+    expect(audit.createInTransaction).toHaveBeenCalledWith(prisma, expect.objectContaining({ action: 'ARATTAI_PROMOTIONAL_MESSAGE_ACCEPTED' }));
 
     prisma.messagingRecipientConsent.findFirst.mockResolvedValueOnce(null);
     await expect(service.sendPromotionalMessage('user-1', { consentId: 'revoked-consent', templateId: 'approved-template' })).rejects.toBeInstanceOf(BadRequestException);

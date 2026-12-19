@@ -109,6 +109,7 @@ model GodConfiguration {
 
   dependencies GodConfigurationDependency[] @relation("ConfigDependencies")
   dependents   GodConfigurationDependency[] @relation("ConfigDependents")
+  approvals    GodConfigurationApproval[]
 
   @@index([category])
   @@index([lifecycle])
@@ -313,9 +314,11 @@ model User {
   updatedResourceRelationships ResourceRelationship[] @relation("ResourceRelationshipUpdatedBy")
 
   // KK-AI-CONVERSATION-USER-RELATIONS
-  aiConversations           Conversation[]              @relation("ConversationUser")
-  aiFactCandidates          ConversationFactCandidate[] @relation("ConversationFactCandidateUser")
-  aiConfirmedFactCandidates ConversationFactCandidate[] @relation("ConversationFactCandidateConfirmedBy")
+  aiConversations                   Conversation[]              @relation("ConversationUser")
+  aiFactCandidates                  ConversationFactCandidate[] @relation("ConversationFactCandidateUser")
+  aiConfirmedFactCandidates         ConversationFactCandidate[] @relation("ConversationFactCandidateConfirmedBy")
+  godConfigurationApprovalRequests  GodConfigurationApproval[]  @relation("GodConfigurationApprovalRequester")
+  godConfigurationApprovalDecisions GodConfigurationApproval[]  @relation("GodConfigurationApprovalApprover")
 }
 
 // ============================================================
@@ -530,7 +533,7 @@ model MarketplaceListing {
   publishedAt            DateTime?
   deletedAt              DateTime?
 
-  seller          User                  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  seller          User                          @relation(fields: [sellerId], references: [id], onDelete: Cascade)
   orders          MarketplaceOrder[]
   favorites       MarketplaceFavorite[]
   messages        MarketplaceMessage[]
@@ -609,18 +612,18 @@ model MarketplaceOrder {
   cancelledAt            DateTime?
   completedAt            DateTime?
 
-  listing             MarketplaceListing       @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  listing             MarketplaceListing         @relation(fields: [listingId], references: [id], onDelete: Restrict)
   reviews             MarketplaceReview[]
   payments            MarketplacePayment[]
   refunds             MarketplaceRefund[]
   chargebacks         MarketplaceChargeback[]
   ledgerEntries       MarketplaceLedgerEntry[]
-  buyer               User                     @relation("MarketplaceOrderBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
-  seller              User                     @relation("MarketplaceOrderSeller", fields: [sellerId], references: [id], onDelete: Restrict)
+  buyer               User                       @relation("MarketplaceOrderBuyer", fields: [buyerId], references: [id], onDelete: Restrict)
+  seller              User                       @relation("MarketplaceOrderSeller", fields: [sellerId], references: [id], onDelete: Restrict)
   marketplaceMessages MarketplaceMessage[]
   bookingRequest      MarketplaceBookingRequest?
-  contextFarm         Farm?                    @relation("MarketplaceOrderContextFarm", fields: [contextFarmId], references: [id], onDelete: SetNull)
-  contextCrop         Crop?                    @relation("MarketplaceOrderContextCrop", fields: [contextCropId], references: [id], onDelete: SetNull)
+  contextFarm         Farm?                      @relation("MarketplaceOrderContextFarm", fields: [contextFarmId], references: [id], onDelete: SetNull)
+  contextCrop         Crop?                      @relation("MarketplaceOrderContextCrop", fields: [contextCropId], references: [id], onDelete: SetNull)
 
   @@index([contextFarmId])
   @@index([contextCropId])
@@ -1384,6 +1387,34 @@ enum CropStatus {
 // ============================================================
 // PART 14 END
 // ============================================================
+model GodConfigurationApproval {
+  id                    String           @id @default(cuid())
+  configurationId       String
+  stableId              String
+  action                String
+  requestedVersion      Int
+  proposedValue         Json
+  targetSnapshotVersion Int?
+  reason                String
+  status                String           @default("PENDING")
+  requestedById         String
+  requestedAt           DateTime         @default(now())
+  expiresAt             DateTime?
+  decidedById           String?
+  decidedAt             DateTime?
+  decisionReason        String?
+  appliedAt             DateTime?
+  resultVersion         Int?
+  configuration         GodConfiguration @relation(fields: [configurationId], references: [id], onDelete: Restrict)
+  requestedBy           User             @relation("GodConfigurationApprovalRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy             User?            @relation("GodConfigurationApprovalApprover", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, requestedAt])
+  @@index([configurationId, status])
+  @@index([requestedById, requestedAt])
+  @@index([decidedById, decidedAt])
+}
+
 model GodConfigurationSnapshot {
   id              String   @id @default(cuid())
   stableId        String
@@ -1966,21 +1997,21 @@ model MessagingRecipientConsent {
 }
 
 model MarketplaceBuyerProfile {
-  id                  String   @id @default(cuid())
-  userId              String   @unique
-  buyerType           String   @default("FARMER")
-  purchasePurpose     String   @default("FARMING")
-  businessName        String?
-  regionLabel         String?
-  operationScale      String?
-  cropInterests       String[] @default([])
-  moduleTargets       String[] @default([])
-  crossModuleConsent  Boolean  @default(false)
-  consentAt           DateTime?
-  consentRevokedAt    DateTime?
-  updatedAt           DateTime @updatedAt
-  createdAt           DateTime @default(now())
-  user                User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  id                 String    @id @default(cuid())
+  userId             String    @unique
+  buyerType          String    @default("FARMER")
+  purchasePurpose    String    @default("FARMING")
+  businessName       String?
+  regionLabel        String?
+  operationScale     String?
+  cropInterests      String[]  @default([])
+  moduleTargets      String[]  @default([])
+  crossModuleConsent Boolean   @default(false)
+  consentAt          DateTime?
+  consentRevokedAt   DateTime?
+  updatedAt          DateTime  @updatedAt
+  createdAt          DateTime  @default(now())
+  user               User      @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([buyerType, purchasePurpose])
   @@index([crossModuleConsent, updatedAt])

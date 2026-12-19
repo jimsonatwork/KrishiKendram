@@ -39,14 +39,6 @@ describe('CropsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    registry.validateResourceField.mockReset();
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
     prisma.farm.findFirst.mockResolvedValue({ id: 'farm-1' });
     prisma.$transaction.mockImplementation(
       async (callback: (tx: any) => Promise<unknown>) =>
@@ -109,6 +101,73 @@ describe('CropsService', () => {
     expect(audit.createInTransaction).not.toHaveBeenCalled();
   });
 
+  it('validates every writable Crop field through the central Registry', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1' });
+    prisma.crop.create.mockResolvedValue({ id: 'crop-1' });
+    registry.validateResourceField.mockImplementation((_resource: string, field: string, value: unknown) => ({
+      valid: true,
+      value: typeof value === 'string' ? value.trim() : value,
+      errors: [],
+    }));
+
+    const sowingDate = new Date('2026-06-01T00:00:00.000Z');
+    const harvestDate = new Date('2026-10-01T00:00:00.000Z');
+    await service.create('user-1', UserRole.FARMER, {
+      farmId: 'farm-1',
+      name: ' Paddy ',
+      variety: ' IR64 ',
+      season: 'KHARIF' as any,
+      sowingDate: sowingDate.toISOString(),
+      harvestDate: harvestDate.toISOString(),
+      area: 2.5,
+      unit: ' acres ',
+      notes: ' first field ',
+    });
+
+    for (const [field, value] of [
+      ['name', ' Paddy '],
+      ['variety', ' IR64 '],
+      ['season', 'KHARIF'],
+      ['sowingDate', sowingDate],
+      ['harvestDate', harvestDate],
+      ['area', 2.5],
+      ['unit', ' acres '],
+      ['notes', ' first field '],
+    ] as const) {
+      expect(registry.validateResourceField).toHaveBeenCalledWith('crop', field, value);
+    }
+
+    expect(prisma.crop.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'Paddy',
+        variety: 'IR64',
+        sowingDate,
+        harvestDate,
+        area: 2.5,
+        unit: 'acres',
+        notes: 'first field',
+      }),
+    });
+  });
+
+  it('rejects a harvest date before sowing during Crop creation', async () => {
+    prisma.farm.findUnique.mockResolvedValue({ id: 'farm-1', ownerId: 'user-1' });
+    registry.validateResourceField.mockImplementation((_resource: string, _field: string, value: unknown) => ({
+      valid: true, value, errors: [],
+    }));
+
+    await expect(service.create('user-1', UserRole.FARMER, {
+      farmId: 'farm-1',
+      name: 'Paddy',
+      season: 'KHARIF' as any,
+      sowingDate: '2026-07-01T00:00:00.000Z',
+      harvestDate: '2026-06-01T00:00:00.000Z',
+    })).rejects.toThrow('Crop harvest date cannot be before its sowing date.');
+
+    expect(prisma.crop.create).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
+  });
+
   it('uses the central Registry value when creating a crop', async () => {
     const farm = {
       id: 'farm-1',
@@ -125,13 +184,11 @@ describe('CropsService', () => {
     prisma.farm.findUnique.mockResolvedValue(farm);
     prisma.crop.create.mockResolvedValue(createdCrop);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: 'Rice',
+      errors: [],
+    });
 
     const result = await service.create(
       'user-1',
@@ -195,13 +252,11 @@ describe('CropsService', () => {
     prisma.crop.findFirst.mockResolvedValue(null);
     prisma.crop.create.mockResolvedValue(createdCrop);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockImplementation((_resource: string, field: string, value: unknown) => ({
+      valid: true,
+      value: field === 'name' ? 'Rice' : value,
+      errors: [],
+    }));
 
     const sowingDate = new Date('2026-09-18T10:30:00.000Z');
 
@@ -266,15 +321,13 @@ describe('CropsService', () => {
 
     prisma.farm.findUnique.mockResolvedValue(farm);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: fieldName !== 'name',
-        value,
-        errors: fieldName === 'name'
-          ? ['Field must be at least 1 characters long.']
-          : [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: false,
+      value: '',
+      errors: [
+        'Field must be at least 1 characters long.',
+      ],
+    });
 
     await expect(
       service.createFromIntake(
@@ -307,13 +360,11 @@ describe('CropsService', () => {
     prisma.farm.findUnique.mockResolvedValue(farm);
     prisma.crop.findFirst.mockResolvedValue(existingCrop);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockImplementation((_resource: string, field: string, value: unknown) => ({
+      valid: true,
+      value: field === 'name' ? 'Rice' : value,
+      errors: [],
+    }));
 
     const sowingDate = new Date('2026-09-18T10:30:00.000Z');
 
@@ -342,13 +393,11 @@ describe('CropsService', () => {
 
     prisma.farm.findUnique.mockResolvedValue(farm);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockImplementation((_resource: string, field: string, value: unknown) => ({
+      valid: true,
+      value: field === 'name' ? 'Rice' : value,
+      errors: [],
+    }));
 
     prisma.crop.findFirst.mockResolvedValue(null);
     prisma.crop.create.mockResolvedValue({
@@ -411,13 +460,11 @@ describe('CropsService', () => {
     prisma.crop.findFirst.mockResolvedValue(crop);
     prisma.crop.update.mockResolvedValue(updatedCrop);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: 'Rice',
+      errors: [],
+    });
 
     const result = await service.update(
       'user-1',
@@ -457,15 +504,13 @@ describe('CropsService', () => {
 
     prisma.farm.findUnique.mockResolvedValue(farm);
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: fieldName !== 'name',
-        value,
-        errors: fieldName === 'name'
-          ? ['Field must be at least 1 characters long.']
-          : [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: false,
+      value: '',
+      errors: [
+        'Field must be at least 1 characters long.',
+      ],
+    });
 
     await expect(
       service.create(
@@ -482,7 +527,7 @@ describe('CropsService', () => {
     expect(prisma.crop.create).not.toHaveBeenCalled();
   });
 
-  it('validates unrelated crop fields through the central Registry', async () => {
+  it('validates crop variety through the central Registry when updating it', async () => {
     const crop = {
       id: 'crop-1',
       farmId: 'farm-1',
@@ -498,6 +543,7 @@ describe('CropsService', () => {
       ...crop,
       variety: 'IR64',
     });
+    registry.validateResourceField.mockReturnValue({ valid: true, value: 'IR64', errors: [] });
 
     await service.update(
       'user-1',
@@ -505,15 +551,10 @@ describe('CropsService', () => {
       'crop-1',
       {
         variety: 'IR64',
-        farmId: 'farm-other',
-      } as any,
+      },
     );
 
-    expect(registry.validateResourceField).toHaveBeenCalledWith(
-      'crop',
-      'variety',
-      'IR64',
-    );
+    expect(registry.validateResourceField).toHaveBeenCalledWith('crop', 'variety', 'IR64');
 
     expect(prisma.crop.update).toHaveBeenCalledWith({
       where: {
@@ -523,7 +564,6 @@ describe('CropsService', () => {
         variety: 'IR64',
       }),
     });
-    expect(prisma.crop.update.mock.calls[0][0].data).not.toHaveProperty('farmId');
   });
 
 
@@ -627,6 +667,23 @@ describe('CropsService', () => {
     expect(prisma.crop.findFirst).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects attempts to move a crop to another farm through ordinary update', async () => {
+    prisma.crop.findFirst.mockResolvedValueOnce({
+      id: 'crop-1', farmId: 'farm-1', status: CropStatus.SOWN,
+      farm: { id: 'farm-1', ownerId: 'user-1', deletedAt: null },
+    });
+
+    await expect(service.update('user-1', UserRole.FARMER, 'crop-1', {
+      farmId: 'farm-2',
+    } as any)).rejects.toThrow('A Crop cannot be moved to another farm through update.');
+
+    expect(authorization.assertCan).toHaveBeenCalledWith(expect.objectContaining({
+      action: AuthorizationAction.UPDATE, resourceId: 'crop-1', farmId: 'farm-1',
+    }));
+    expect(prisma.crop.update).not.toHaveBeenCalled();
+    expect(audit.createInTransaction).not.toHaveBeenCalled();
+  });
+
   it('authorizes update before Registry validation and mutation', async () => {
     prisma.crop.findFirst.mockResolvedValueOnce({
       id: 'crop-1',
@@ -642,13 +699,11 @@ describe('CropsService', () => {
       name: 'Rice',
     });
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: 'Rice',
+      errors: [],
+    });
 
     await service.update(
       'user-1',
@@ -680,6 +735,8 @@ describe('CropsService', () => {
         id: true,
         farmId: true,
         status: true,
+        sowingDate: true,
+        harvestDate: true,
         farm: {
           select: {
             id: true,
@@ -941,13 +998,11 @@ describe('CropsService', () => {
       id: 'crop-1',
     });
 
-    registry.validateResourceField.mockImplementation(
-      (_resource: string, fieldName: string, value: unknown) => ({
-        valid: true,
-        value: fieldName === 'name' && typeof value === 'string' ? value.trim() : value,
-        errors: [],
-      }),
-    );
+    registry.validateResourceField.mockReturnValue({
+      valid: true,
+      value: 'Rice',
+      errors: [],
+    });
 
     await service.create(
       'user-1',

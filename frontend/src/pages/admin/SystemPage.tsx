@@ -10,6 +10,18 @@ const modes: Array<[ThemeMode, string, typeof Monitor]> = [
   ['dark', 'Dark', Moon],
 ]
 
+type GovernanceApproval = {
+  id: string
+  stableId: string
+  action: 'UPDATE' | 'ROLLBACK'
+  requestedVersion: number
+  reason: string
+  requestedAt: string
+  expiresAt?: string | null
+  requestedBy: { id: string; name: string; email?: string | null }
+  configuration: { name: string; category: string; riskLevel: string; version: number }
+}
+
 const themes: Array<[ColourTheme, string]> = [
   ['krishi', 'Krishi'],
   ['ocean', 'Ocean'],
@@ -24,7 +36,13 @@ export function SystemPage() {
   const [selectedRole, setSelectedRole] = useState('FARMER')
   const [rolePermissions, setRolePermissions] = useState<Awaited<ReturnType<typeof platformRegistry.superControlRolePermissions>>>([])
   const [savingRolePermissions, setSavingRolePermissions] = useState(false)
+  const [rolePermissionReason, setRolePermissionReason] = useState('')
+  const [rolePermissionFeedback, setRolePermissionFeedback] = useState<string | null>(null)
   const [controlOverview, setControlOverview] = useState<any>(null)
+  const [governanceApprovals, setGovernanceApprovals] = useState<GovernanceApproval[]>([])
+  const [governanceDecisionReason, setGovernanceDecisionReason] = useState('')
+  const [governanceFeedback, setGovernanceFeedback] = useState<string | null>(null)
+  const [governanceBusyId, setGovernanceBusyId] = useState<string | null>(null)
   const [credentialArtifacts, setCredentialArtifacts] = useState<Awaited<ReturnType<typeof platformRegistry.credentialArtifacts>> | null>(null)
   const [godMode, setGodMode] = useState<Awaited<ReturnType<typeof platformRegistry.godModeOverview>> | null>(null)
   const mode = useThemeStore((s) => s.mode)
@@ -40,6 +58,12 @@ export function SystemPage() {
     void platformRegistry.filesystem(token).then(setFilesystem).catch(() => setFilesystem(null))
     void platformRegistry.credentialArtifacts(token).then(setCredentialArtifacts).catch(() => setCredentialArtifacts(null))
     void platformRegistry.superControlOverview(token).then(setControlOverview).catch(() => setControlOverview(null))
+    void fetch((import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1') + '/admin/super-control/governance-approvals', {
+      headers: { Authorization: 'Bearer ' + token },
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('Approval queue unavailable')
+      setGovernanceApprovals(await response.json() as GovernanceApproval[])
+    }).catch(() => setGovernanceApprovals([]))
     void platformRegistry.superControlRoles(token).then((items) => {
       setRoles(items)
       if (items.length && !items.some((item) => item.role === selectedRole)) setSelectedRole(items[0].role)
@@ -53,20 +77,65 @@ export function SystemPage() {
       .catch(() => setRolePermissions([]))
   }, [token, selectedRole])
 
+  const decideGovernanceApproval = async (approvalId: string, decision: 'APPROVE' | 'REJECT') => {
+    if (!token) return
+    const reason = governanceDecisionReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setGovernanceFeedback('Enter an independent decision reason between 8 and 500 characters.')
+      return
+    }
+    setGovernanceBusyId(approvalId)
+    setGovernanceFeedback(null)
+    try {
+      const response = await fetch((import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1') + '/admin/super-control/governance-approvals/' + encodeURIComponent(approvalId) + '/decision', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, reason }),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(typeof result.message === 'string' ? result.message : 'Approval decision failed.')
+      setGovernanceDecisionReason('')
+      const refreshed = await fetch((import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1') + '/admin/super-control/governance-approvals', {
+        headers: { Authorization: 'Bearer ' + token },
+      })
+      if (refreshed.ok) setGovernanceApprovals(await refreshed.json() as GovernanceApproval[])
+      const approvalResult = result.approval ?? result
+      setGovernanceFeedback(
+        approvalResult.status === 'EXPIRED'
+          ? 'This request expired. No configuration change was applied.'
+          : decision === 'APPROVE'
+            ? 'Approved and applied. Configuration and audit committed together.'
+            : 'Request rejected and audit recorded.',
+      )
+    } catch (cause) {
+      setGovernanceFeedback(cause instanceof Error ? cause.message : 'Unable to record governance decision.')
+    } finally {
+      setGovernanceBusyId(null)
+    }
+  }
+
   const toggleRolePermission = (id: string) => {
+    if (selectedRole === 'SUPER_ADMIN') return
     setRolePermissions((current) => current.map((permission) =>
-      permission.id === id
+      permission.id === id && permission.registryDeclared
         ? { ...permission, rolePermissions: permission.rolePermissions.length ? [] : [{ role: selectedRole }] }
         : permission,
     ))
   }
 
   const saveRolePermissions = async () => {
-    if (!token) return
+    if (!token || selectedRole === 'SUPER_ADMIN') return
+    const reason = rolePermissionReason.trim()
+    if (reason.length < 8 || reason.length > 500) {
+      setRolePermissionFeedback('Enter a meaningful reason (8-500 characters) before saving role permissions.')
+      return
+    }
     setSavingRolePermissions(true)
+    setRolePermissionFeedback(null)
     try {
-      const ids = rolePermissions.filter((permission) => permission.rolePermissions.length).map((permission) => permission.id)
-      await platformRegistry.setSuperControlRolePermissions(token, selectedRole, ids)
+      const ids = rolePermissions.filter((permission) => permission.registryDeclared && permission.rolePermissions.length).map((permission) => permission.id)
+      await platformRegistry.setSuperControlRolePermissions(token, selectedRole, ids, reason)
+      setRolePermissionReason('')
       const [updated, summary] = await Promise.all([
         platformRegistry.superControlRolePermissions(token, selectedRole),
         platformRegistry.superControlOverview(token),
@@ -74,6 +143,9 @@ export function SystemPage() {
       setRolePermissions(updated)
       setControlOverview(summary)
       setRoles(await platformRegistry.superControlRoles(token))
+      setRolePermissionFeedback('Role permissions saved and audit recorded. Existing stale grants were preserved.')
+    } catch (cause) {
+      setRolePermissionFeedback(cause instanceof Error ? cause.message : 'Unable to save role permissions.')
     } finally {
       setSavingRolePermissions(false)
     }
@@ -119,6 +191,23 @@ export function SystemPage() {
           </div>
           <button type="button" onClick={() => token && Promise.all([platformRegistry.superControlOverview(token), platformRegistry.superControlRoles(token)]).then(([summary, items]) => { setControlOverview(summary); setRoles(items) })} className="rounded-xl border px-4 py-2 text-sm hover:bg-muted">Refresh</button>
         </div>
+        <section className="mt-5 rounded-xl border p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><h2 className="font-semibold">Independent high-risk configuration approvals</h2><p className="mt-1 text-xs text-muted-foreground">A different active administrative Super Admin must review each request. The requester cannot approve their own change; stale configuration versions fail closed.</p></div>
+            <span className="rounded-md border px-2 py-1 text-xs">{governanceApprovals.length} pending</span>
+          </div>
+          {governanceApprovals.length > 0 && <div className="mt-3 space-y-2">
+            <label className="block text-xs font-medium" htmlFor="governance-decision-reason">Independent decision reason (8-500 characters)</label>
+            <input id="governance-decision-reason" value={governanceDecisionReason} onChange={(event) => setGovernanceDecisionReason(event.target.value)} maxLength={500} className="h-10 w-full rounded-lg border bg-background px-3 text-sm" placeholder="Record the independent review and decision rationale" />
+            {governanceApprovals.map((approval) => <div key={approval.id} className="rounded-lg border p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="font-medium">{approval.configuration.name} <span className="ml-1 rounded border px-1.5 py-0.5 text-[10px]">{approval.configuration.riskLevel}</span></div><div className="mt-1 text-xs text-muted-foreground">{approval.stableId} / {approval.action} / requested v{approval.requestedVersion}</div></div><div className="text-right text-xs text-muted-foreground">{new Date(approval.requestedAt).toLocaleString()}</div></div>
+              <p className="mt-2 text-sm">{approval.reason}</p><p className="mt-1 text-xs text-muted-foreground">Requested by {approval.requestedBy.name} / {approval.requestedBy.email ?? 'email unavailable'}</p>
+              <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={governanceBusyId !== null || governanceDecisionReason.trim().length < 8} onClick={() => void decideGovernanceApproval(approval.id, 'APPROVE')} className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50">{governanceBusyId === approval.id ? 'Saving...' : 'Approve and apply'}</button><button type="button" disabled={governanceBusyId !== null || governanceDecisionReason.trim().length < 8} onClick={() => void decideGovernanceApproval(approval.id, 'REJECT')} className="rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50">Reject</button></div>
+            </div>)}
+          </div>}
+          {governanceApprovals.length === 0 && <p className="mt-3 text-sm text-muted-foreground">No pending independent configuration approvals.</p>}
+          {governanceFeedback && <p role="status" className="mt-3 rounded-lg border p-3 text-xs">{governanceFeedback}</p>}
+        </section>
         <div className="mt-5 grid gap-3 grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
           {[
             ['Users', controlOverview?.overview?.users],
@@ -142,11 +231,13 @@ export function SystemPage() {
             {!roles.length && <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Roles unavailable.</div>}
           </div>
           <div>
-            <div className="mb-3 flex items-center justify-between gap-3"><div className="text-sm font-medium">{selectedRole} permissions</div><button type="button" disabled={savingRolePermissions} onClick={saveRolePermissions} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"><Save className="size-4" />{savingRolePermissions ? 'Saving...' : 'Save changes'}</button></div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div className="text-sm font-medium">{selectedRole} permissions</div><button type="button" disabled={savingRolePermissions || selectedRole === 'SUPER_ADMIN' || rolePermissionReason.trim().length < 8} onClick={saveRolePermissions} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"><Save className="size-4" />{savingRolePermissions ? 'Saving...' : 'Save changes'}</button></div>
+            {selectedRole === 'SUPER_ADMIN' ? <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm">Super Admin authority is root-protected. Only the authenticated God Mode root can change this role.</div> : <div className="mb-3 space-y-2"><label htmlFor="role-permission-reason" className="text-xs font-medium">Reason for permission change</label><input id="role-permission-reason" value={rolePermissionReason} onChange={(event) => setRolePermissionReason(event.target.value)} maxLength={500} className="h-10 w-full rounded-lg border bg-background px-3 text-sm" placeholder="Explain why this role needs these permissions (8-500 characters)" /></div>}
+            {rolePermissionFeedback && <div role="status" className="mb-3 rounded-lg border bg-muted/40 p-3 text-sm">{rolePermissionFeedback}</div>}
             <div className="max-h-[520px] overflow-auto rounded-xl border">
               {rolePermissions.map((permission) => <label key={permission.id} className="flex items-center gap-3 border-b p-3 last:border-b-0 hover:bg-muted/40">
-                <input type="checkbox" checked={permission.rolePermissions.length > 0} onChange={() => toggleRolePermission(permission.id)} />
-                <div className="min-w-0 flex-1"><div className="text-sm font-medium">{permission.module} / {permission.resource || 'module'} / {permission.action}</div><div className="text-xs text-muted-foreground">scope: {permission.scope}{permission.section ? ` - section: ${permission.section}` : ''}</div></div>
+                <input type="checkbox" checked={permission.rolePermissions.length > 0} disabled={!permission.registryDeclared || selectedRole === 'SUPER_ADMIN'} onChange={() => toggleRolePermission(permission.id)} />
+                <div className="min-w-0 flex-1"><div className="text-sm font-medium">{permission.module} / {permission.resource || 'module'} / {permission.action}{!permission.registryDeclared && <span className="ml-2 text-xs text-destructive">Stale · preserved</span>}</div><div className="text-xs text-muted-foreground">scope: {permission.scope}{permission.section ? ' - section: ' + permission.section : ''}</div></div>
               </label>)}
               {!rolePermissions.length && <div className="p-6 text-sm text-muted-foreground">No persisted permissions are available for this role.</div>}
             </div>

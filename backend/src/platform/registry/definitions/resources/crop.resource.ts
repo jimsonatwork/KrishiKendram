@@ -11,16 +11,26 @@ export const cropResource: ResourceDefinition = {
   model: 'Crop',
 
   fields: {
-    farmId: { definition: 'cropFarmId' },
-    name: { definition: 'cropName' },
+    season: {
+      definition: 'cropSeason',
+    },
+    status: {
+      definition: 'cropStatus',
+    },
     variety: { definition: 'cropVariety' },
-    season: { definition: 'cropSeason' },
-    status: { definition: 'cropStatus' },
     sowingDate: { definition: 'cropSowingDate' },
     harvestDate: { definition: 'cropHarvestDate' },
     area: { definition: 'cropArea' },
     unit: { definition: 'cropUnit' },
     notes: { definition: 'cropNotes' },
+    name: {
+      definition: 'name',
+      override: {
+        validation: {
+          required: true,
+        },
+      },
+    },
   },
 
   ownerField: 'farm.ownerId',

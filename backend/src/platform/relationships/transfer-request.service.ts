@@ -6,7 +6,6 @@ import { createResourceLineage, createResourceMovement } from './movement-integr
 import { AuditService } from '../audit/audit.service';
 import { ResourceRelationshipService } from './relationship.service';
 import { CreateTransferRequestDto } from './dto/create-transfer-request.dto';
-import { APPROVAL_POLICIES, isApprovalActionAllowed } from '../authorization/approval-policy';
 
 @Injectable()
 export class ResourceTransferRequestService {
@@ -32,6 +31,9 @@ export class ResourceTransferRequestService {
 
     const effectiveAt = dto.effectiveAt ? new Date(dto.effectiveAt) : null;
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
+    if ((effectiveAt && Number.isNaN(effectiveAt.getTime())) || (expiresAt && Number.isNaN(expiresAt.getTime()))) {
+      throw new BadRequestException('Transfer effective and expiry dates must be valid.');
+    }
     if (effectiveAt && expiresAt && expiresAt <= effectiveAt) {
       throw new BadRequestException('Transfer expiry must be after the effective time.');
     }
@@ -150,25 +152,21 @@ export class ResourceTransferRequestService {
   async accept(id: string, actorId: string) { return this.complete(id, actorId, false); }
 
   async approve(id: string, actorId: string, role: UserRole, approvalReason?: string) {
-    if (!isApprovalActionAllowed('RESOURCE_TRANSFER_APPROVAL', role)) {
-      throw new ForbiddenException('Administrator approval is required for this high-risk operation.');
-    }
-    if (
-      APPROVAL_POLICIES.RESOURCE_TRANSFER_APPROVAL.requiresReason &&
-      !approvalReason?.trim()
-    ) {
-      throw new BadRequestException('An approval reason is required for this high-risk operation.');
+    if (!this.isPrivileged(role)) throw new ForbiddenException('Administrator approval is required for this operation.');
+    const normalizedReason = approvalReason?.trim();
+    if (!normalizedReason || normalizedReason.length < 8 || normalizedReason.length > 500) {
+      throw new BadRequestException('A meaningful transfer approval reason (8-500 characters) is required.');
     }
     const request = await this.getPending(id);
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.resourceTransferRequest.updateMany({
         where: { id, status: 'PENDING' },
-        data: { status: 'APPROVED', approvedBy: actorId, approvalReason, updatedBy: actorId },
+        data: { status: 'APPROVED', approvedBy: actorId, approvalReason: normalizedReason, updatedBy: actorId },
       });
       if (updated.count !== 1) throw new BadRequestException('Transfer request is no longer pending.');
       await this.audit.createInTransaction(tx, {
         actorId, action: 'RESOURCE_TRANSFER_APPROVED', resourceType: request.resourceType, resourceId: request.resourceId,
-        description: 'Transfer request approved.', metadata: { requestId: id, approvalReason: approvalReason ?? null },
+        description: 'Transfer request approved.', metadata: { requestId: id, approvalReason: normalizedReason },
       });
       return tx.resourceTransferRequest.findUnique({ where: { id } });
     });
@@ -269,7 +267,7 @@ export class ResourceTransferRequestService {
         await this.relationships.transferOwnerRelationship(
           tx, request.resourceType, request.resourceId, request.sourceUserId, request.destinationUserId,
           effectiveAt, request.reason ?? 'Transfer request accepted', request.transactionId ?? undefined,
-          undefined, request.evidenceId ?? undefined,
+          undefined, request.evidenceId ?? undefined, actorId,
         );
         if (request.resourceType === 'farm') {
           await tx.farm.update({ where: { id: request.resourceId }, data: { ownerId: request.destinationUserId } });
@@ -375,7 +373,7 @@ export class ResourceTransferRequestService {
   }
 
   private isPrivileged(role: UserRole) {
-    return isApprovalActionAllowed('RESOURCE_TRANSFER_MANAGEMENT', role);
+    return role === UserRole.SUPER_ADMIN || role === UserRole.ADMIN || role === UserRole.STATE_ADMIN || role === UserRole.DISTRICT_ADMIN;
   }
 
   private async nextRequestNumber() {

@@ -63,6 +63,8 @@ describe('InventoryService', () => {
   it('records stock-out atomically with before/after balance and audit', async () => {
     prisma.inventoryItem.findFirst.mockResolvedValueOnce({ id: 'item-1', farmId: 'farm-1', farm }).mockResolvedValueOnce({ id: 'item-1', name: 'Paddy seed', quantityOnHand: 10, reorderLevel: 2, unit: 'kg' });
     await service.recordTransaction('farmer-1', UserRole.FARMER, 'item-1', { type: InventoryTransactionType.STOCK_OUT, quantity: 3 });
+    expect(registry.validateResourceField).toHaveBeenCalledWith('inventoryTransaction', 'type', InventoryTransactionType.STOCK_OUT);
+    expect(registry.validateResourceField).toHaveBeenCalledWith('inventoryTransaction', 'quantity', 3);
     expect(prisma.inventoryItem.updateMany).toHaveBeenCalledWith({ where: { id: 'item-1', deletedAt: null, quantityOnHand: 10 }, data: { quantityOnHand: 7 } });
     expect(prisma.inventoryTransaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ quantityBefore: 10, quantityAfter: 7, quantity: 3 }) });
     expect(audit.createInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'STOCK_OUT' }));
@@ -73,6 +75,25 @@ describe('InventoryService', () => {
     await expect(service.recordTransaction('farmer-1', UserRole.FARMER, 'item-1', { type: InventoryTransactionType.STOCK_OUT, quantity: 3 })).rejects.toThrow(BadRequestException);
     expect(prisma.inventoryItem.updateMany).not.toHaveBeenCalled();
     expect(prisma.inventoryTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it('allows an explicit stock adjustment to zero while keeping stock-in quantities positive', async () => {
+    prisma.inventoryItem.findFirst.mockResolvedValueOnce({ id: 'item-1', farmId: 'farm-1', farm }).mockResolvedValueOnce({ id: 'item-1', name: 'Paddy seed', quantityOnHand: 5, reorderLevel: 2, unit: 'kg' });
+    await service.recordTransaction('farmer-1', UserRole.FARMER, 'item-1', { type: InventoryTransactionType.ADJUSTMENT, quantity: 0 });
+    expect(prisma.inventoryItem.updateMany).toHaveBeenCalledWith({ where: { id: 'item-1', deletedAt: null, quantityOnHand: 5 }, data: { quantityOnHand: 0 } });
+    expect(prisma.inventoryTransaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ type: InventoryTransactionType.ADJUSTMENT, quantity: 0, quantityBefore: 5, quantityAfter: 0 }) });
+  });
+
+  it('rejects zero quantity for stock-in and stock-out operations', async () => {
+    prisma.inventoryItem.findFirst.mockResolvedValueOnce({ id: 'item-1', farmId: 'farm-1', farm });
+    await expect(service.recordTransaction('farmer-1', UserRole.FARMER, 'item-1', { type: InventoryTransactionType.STOCK_IN, quantity: 0 })).rejects.toThrow('must be greater than zero');
+    expect(prisma.inventoryTransaction.create).not.toHaveBeenCalled();
+    expect(prisma.inventoryItem.updateMany).not.toHaveBeenCalled();
+
+    prisma.inventoryItem.findFirst.mockResolvedValueOnce({ id: 'item-1', farmId: 'farm-1', farm });
+    await expect(service.recordTransaction('farmer-1', UserRole.FARMER, 'item-1', { type: InventoryTransactionType.STOCK_OUT, quantity: 0 })).rejects.toThrow('must be greater than zero');
+    expect(prisma.inventoryTransaction.create).not.toHaveBeenCalled();
+    expect(prisma.inventoryItem.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a concurrent balance change rather than losing a stock update', async () => {

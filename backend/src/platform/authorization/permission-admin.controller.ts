@@ -1,10 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Req, UseGuards, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { AuthorityTier, UserRole } from '@prisma/client';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { AuthorityTier, Prisma, UserRole } from '@prisma/client';
 import type { Request } from 'express';
 
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { AuthorizationAction } from './authorization.types';
-import { AuthorizationService } from './authorization.service';
 import { PermissionService } from './permission.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -18,7 +16,6 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard)
 export class PermissionAdminController {
   constructor(
-    private readonly authorization: AuthorizationService,
     private readonly permissions: PermissionService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -49,23 +46,30 @@ export class PermissionAdminController {
   async setAccessMatrixSettings(@Body() body: { enabled?: boolean; reason?: string }, @Req() request: AuthenticatedRequest) {
     await this.assertCanManageMatrix(request);
     if (typeof body.enabled !== 'boolean') throw new ForbiddenException('A boolean enabled value is required.');
-    if (!body.reason?.trim()) throw new ForbiddenException('A reason is required for this platform setting change.');
+    const reason = body.reason?.trim();
+    if (!reason || reason.length < 8 || reason.length > 500) {
+      throw new ForbiddenException('A meaningful platform setting reason (8-500 characters) is required.');
+    }
     const key = 'platform.accessMatrix.enabled';
-    const current = await this.prisma.systemSetting.findUnique({ where: { key } });
-    const value = { enabled: body.enabled, reason: body.reason.trim(), changedBy: request.user.userId, changedAt: new Date().toISOString() };
-    await this.prisma.systemSetting.upsert({
-      where: { key },
-      create: { id: 'platform-access-matrix-enabled', key, value, category: 'authorization', label: 'User access matrix visibility', editable: true },
-      update: { value, category: 'authorization', label: 'User access matrix visibility', editable: true },
-    });
-    await this.audit.create({
-      actorId: request.user.userId,
-      action: 'TOGGLE_USER_ACCESS_MATRIX',
-      resourceType: 'SystemSetting',
-      resourceId: key,
-      description: 'Changed user access matrix visibility.',
-      metadata: { previous: current?.value ?? { enabled: false }, enabled: body.enabled, reason: body.reason.trim() },
-    });
+    await this.prisma.$transaction(async (tx) => {
+      const current = await tx.systemSetting.findUnique({ where: { key } });
+      const value = { enabled: body.enabled, reason, changedBy: request.user.userId, changedAt: new Date().toISOString() };
+      await tx.systemSetting.upsert({
+        where: { key },
+        create: { id: 'platform-access-matrix-enabled', key, value, category: 'authorization', label: 'User access matrix visibility', editable: true },
+        update: { value, category: 'authorization', label: 'User access matrix visibility', editable: true },
+      });
+      await this.audit.createInTransaction(tx, {
+        actorId: request.user.userId,
+        action: 'TOGGLE_USER_ACCESS_MATRIX',
+        resourceType: 'SystemSetting',
+        resourceId: key,
+        description: 'Changed user access matrix visibility.',
+        metadata: { previous: current?.value ?? { enabled: false }, enabled: body.enabled, reason },
+        ipAddress: request.ip,
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { enabled: body.enabled };
   }
 
@@ -109,27 +113,109 @@ export class PermissionAdminController {
     };
   }
 
+  @Post('reconcile-registry')
+  async reconcileRegistryPermissions(
+    @Body() body: { reason?: string },
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const actor = await this.assertCanManageMatrix(request);
+    const reason = body?.reason?.trim();
+    if (!reason || reason.length < 8 || reason.length > 500) {
+      throw new ForbiddenException('A meaningful reconciliation reason (8-500 characters) is required.');
+    }
+    const before = await this.permissions.getRegistryReconciliation();
+    const created = await this.prisma.$transaction(async (tx) => {
+      const newPermissions = await this.permissions.reconcileRegistryPermissionsInTransaction(tx);
+      await this.audit.createInTransaction(tx, {
+        actorId: request.user.userId,
+        action: 'RECONCILE_REGISTRY_PERMISSIONS',
+        resourceType: 'PermissionRegistry',
+        resourceId: 'registry',
+        description: 'Reconciled missing Registry-declared permission records.',
+        metadata: {
+          reason,
+          missingBefore: before.summary.missingCount,
+          createdCount: newPermissions.length,
+          created: newPermissions,
+          stalePreserved: before.stale.map((item) => item.id),
+          roleGrantsChanged: 0,
+        },
+        ipAddress: request.ip,
+        userAgent: typeof request.headers['user-agent'] === 'string'
+          ? request.headers['user-agent']
+          : null,
+      });
+      return newPermissions;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    const reconciliation = await this.permissions.getRegistryReconciliation();
+    return {
+      actorRole: actor.role,
+      createdCount: created.length,
+      created,
+      roleGrantsChanged: 0,
+      stalePreservedCount: reconciliation.summary.staleCount,
+      reconciliation,
+    };
+  }
+
+  @Get('role-grant-reconciliation')
+  async getRoleGrantReconciliation(@Req() request: AuthenticatedRequest) {
+    await this.assertCanManageMatrix(request);
+    return this.permissions.getRegistryRoleGrantReconciliation();
+  }
+
+  @Post('reconcile-registry-role-grants')
+  async reconcileRegistryRoleGrants(
+    @Body() body: { reason?: string },
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const actor = await this.assertCanManageMatrix(request);
+    const reason = body?.reason?.trim();
+    if (!reason || reason.length < 8 || reason.length > 500) {
+      throw new ForbiddenException('A meaningful role-grant reconciliation reason (8-500 characters) is required.');
+    }
+    const before = await this.permissions.getRegistryRoleGrantReconciliation();
+    const created = await this.prisma.$transaction(async (tx) => {
+      const newGrants = await this.permissions.reconcileRegistryRoleGrantsInTransaction(tx);
+      await this.audit.createInTransaction(tx, {
+        actorId: request.user.userId,
+        action: 'RECONCILE_REGISTRY_ROLE_GRANTS',
+        resourceType: 'PermissionRegistry',
+        resourceId: 'registry-role-grants',
+        description: 'Added missing role grants declared by the central Registry.',
+        metadata: {
+          reason,
+          missingBefore: before.summary.missingCount,
+          createdCount: newGrants.length,
+          created: newGrants,
+          stalePreserved: before.stale,
+          removedCount: 0,
+        },
+        ipAddress: request.ip,
+        userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+      });
+      return newGrants;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    const reconciliation = await this.permissions.getRegistryRoleGrantReconciliation();
+    return {
+      actorRole: actor.role,
+      createdCount: created.length,
+      created,
+      removedCount: 0,
+      stalePreservedCount: reconciliation.summary.staleCount,
+      reconciliation,
+    };
+  }
+
   @Get('reconciliation')
   async getReconciliation(@Req() request: AuthenticatedRequest) {
-    await this.authorization.assertCan({
-      user: request.user,
-      module: 'platform',
-      resource: 'permission',
-      action: AuthorizationAction.READ,
-    });
-
+    await this.assertCanManageMatrix(request);
     return this.permissions.getRegistryReconciliation();
   }
 
   @Get()
   async getAll(@Req() request: AuthenticatedRequest) {
-    await this.authorization.assertCan({
-      user: request.user,
-      module: 'platform',
-      resource: 'permission',
-      action: AuthorizationAction.READ,
-    });
-
+    await this.assertCanManageMatrix(request);
     return this.permissions.listForAdministration();
   }
 }

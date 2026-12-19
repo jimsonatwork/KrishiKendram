@@ -111,6 +111,8 @@ describe('FarmResourceLifecycleService', () => {
         documentNumber: 'DOC-42',
         issuer: 'Registrar',
       },
+      undefined,
+      'owner-1',
     );
     expect(tx.farm.update).toHaveBeenCalledWith({
       where: { id: 'farm-1' },
@@ -123,6 +125,25 @@ describe('FarmResourceLifecycleService', () => {
       resourceId: 'farm-1',
     }));
     expect(result.movement).toEqual({ id: 'movement-1' });
+  });
+
+  it('attributes an administrator-initiated transfer to the acting administrator, not the source owner', async () => {
+    prisma.farm.findUnique.mockResolvedValue({
+      id: 'farm-1', ownerId: 'owner-1', createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    await service.transferFarm(
+      'farm-1', { destinationUserId: 'destination-1', reason: 'Approved ownership transfer' },
+      'admin-1', UserRole.ADMIN,
+    );
+
+    expect(relationships.transferOwnerRelationship).toHaveBeenCalledWith(
+      tx, 'farm', 'farm-1', 'owner-1', 'destination-1', expect.any(Date),
+      'Approved ownership transfer', undefined, undefined, undefined, 'admin-1',
+    );
+    expect(audit.createInTransaction).toHaveBeenCalledWith(tx, expect.objectContaining({
+      actorId: 'admin-1', action: 'RESOURCE_TRANSFERRED', resourceId: 'farm-1',
+    }));
   });
 
   it('uses the active temporal farm owner for transfer authorization', async () => {
@@ -162,6 +183,8 @@ describe('FarmResourceLifecycleService', () => {
       undefined,
       undefined,
       undefined,
+      undefined,
+      'temporal-owner',
     );
   });
 

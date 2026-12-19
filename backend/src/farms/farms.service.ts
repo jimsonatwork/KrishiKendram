@@ -350,10 +350,15 @@ export class FarmsService {
     const updateData = this.validateFarmFields(dto, true);
 
     const performUpdate = async (tx: Prisma.TransactionClient) => {
-      const farm = await tx.farm.update({
-        where: { id },
+      const claim = await tx.farm.updateMany({
+        where: { id, deletedAt: null },
         data: updateData,
       });
+      if (claim.count !== 1) {
+        throw new NotFoundException('Farm not found or archived');
+      }
+      const farm = await tx.farm.findUnique({ where: { id } });
+      if (!farm) throw new NotFoundException('Farm not found or archived');
       await this.audit.createInTransaction(tx, {
         actorId: userId,
         action: 'UPDATE',
@@ -1046,10 +1051,16 @@ export class FarmsService {
 
     return this.prisma.$transaction(async (tx) => {
       const endedAt = new Date();
+      const claim = await tx.farm.updateMany({
+        where: { id, deletedAt: null },
+        data: { deletedAt: endedAt },
+      });
+      if (claim.count !== 1) throw new NotFoundException('Farm not found');
       await this.relationships.terminateResourceRelationships(
         tx, 'farm', id, endedAt, 'Farm archived',
       );
-      const archived = await tx.farm.update({ where: { id }, data: { deletedAt: endedAt } });
+      const archived = await tx.farm.findUnique({ where: { id } });
+      if (!archived) throw new NotFoundException('Farm not found');
       await this.audit.createInTransaction(tx, {
         actorId: userId, action: 'ARCHIVE', resourceType: 'farm', resourceId: id,
         description: 'Farm archived', metadata: { ownerId: farmContext.ownerId, archivedAt: endedAt.toISOString() },
